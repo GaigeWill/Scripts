@@ -24,6 +24,9 @@ local T = {
     ToggleKey = Enum.KeyCode.F,
 }
 
+-- forward-declared so UI callbacks (built before the function body below) can call it
+local installRemoteHook
+
 ----------------------------------------------------------------
 -- MOB LOGIC
 ----------------------------------------------------------------
@@ -527,9 +530,9 @@ addToggle(dbgSec, "Remote Logger (prints to console)", false, function(v)
 end)
 
 -- remote logger: prints what the game sends to the server when you act manually
--- (defined BEFORE the UI so toggle callbacks capture this local, not a nil global)
+-- (assigned to the forward-declared local above, so the Debug toggle can call it)
 local remoteHooked = false
-local function installRemoteHook()
+installRemoteHook = function()
     if remoteHooked then return end
     remoteHooked = true
     pcall(function()
