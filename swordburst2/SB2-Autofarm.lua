@@ -1,8 +1,8 @@
--- MajesticModz'z SB2 Hub - v28 (Linoria UI)
+-- MajesticModz'z SB2 Hub - v29 (Linoria UI)
 -- Repo: https://github.com/GaigeWill/Scripts
 -- UI: LinoriaLib by violin-suzutsuki/mstudio45 (https://github.com/mstudio45/LinoriaLib)
 
-print("[MajesticModz SB2 Hub] v28 (Linoria UI) starting...")
+print("[MajesticModz SB2 Hub] v29 (Linoria UI) starting...")
 
 local Players = game:GetService("Players")
 local UserInput = game:GetService("UserInputService")
@@ -35,6 +35,7 @@ local T = {
     ComboCycle = true,
     TargetOnly = "",
     HoverFarm = false,
+    AutoTravel = true,   -- hover farm warps to the target's known position when none is loaded nearby
     HoverHeight = 9,
     WalkSpeed = 16,
     JumpPower = 50,
@@ -602,7 +603,7 @@ installRemoteHook = function()
     end)
 end
 pcall(installRemoteHook)
-print("[v28] remote hook ok")
+print("[v29] remote hook ok")
 
 ----------------------------------------------------------------
 -- AUTO DISMANTLER (remote format from public SB2 scripts:
@@ -747,6 +748,11 @@ auraGroup:AddToggle("HoverFarm", {
     Default = false,
     Callback = function(v) T.HoverFarm = v end,
 })
+auraGroup:AddToggle("AutoTravel", {
+    Text = "Auto Travel to target",
+    Default = true,
+    Callback = function(v) T.AutoTravel = v end,
+})
 auraGroup:AddSlider("HoverHeight", {
     Text = "Hover Height",
     Default = 9, Min = 5, Max = 20, Rounding = 0, Suffix = " studs",
@@ -818,6 +824,11 @@ local tpDDs = {}          -- Teleport tab dropdowns
 local lastLists = { Regular = "", Mini = "", Boss = "" }
 local targetLabel = nil   -- created after the dropdowns; live selection readout
 
+local function closeMobDropdowns()
+    for _, dd in ipairs(selectorDDs) do pcall(function() dd:CloseDropdown() end) end
+    for _, dd in ipairs(tpDDs) do pcall(function() dd:CloseDropdown() end) end
+end
+
 local function setTarget(name) -- "" = all mobs
     T.TargetOnly = name
     currentTarget = nil
@@ -841,6 +852,7 @@ end
 local function selectorCallback(v)
     if syncing then return end
     setTarget(v == "All Mobs" and "" or v)
+    closeMobDropdowns()
 end
 
 for _, cat in ipairs({{"Regular", "Regular Mobs"}, {"Mini", "Mini Bosses"}, {"Boss", "Bosses"}}) do
@@ -944,6 +956,7 @@ local function teleportToMob(name)
     local wp = WIKI_POS[game.PlaceId]
     local wpos = wp and wp[name]
     if wpos then
+        Library:Notify("Teleporting to " .. name .. "...")
         task.spawn(function()
             streamAround(wpos)
             task.wait(0.8)
@@ -961,8 +974,11 @@ end
 
 local function tpCallback(v)
     if syncing or v == "All Mobs" then return end
+    print("[SB2] teleport request: " .. tostring(v))
     setTarget(v)
-    teleportToMob(v)
+    closeMobDropdowns()
+    local ok, err = pcall(teleportToMob, v)
+    if not ok then print("[SB2] teleport error: " .. tostring(err)) end
 end
 
 for _, cat in ipairs({{"Regular", "Regular Mobs"}, {"Mini", "Mini Bosses"}, {"Boss", "Bosses"}}) do
@@ -988,6 +1004,7 @@ local portalDD = portalGroup:AddDropdown("Portals", {
     Searchable = true,
     MaxVisibleDropdownItems = 10,
     Callback = function(label)
+        pcall(function() portalDD:CloseDropdown() end)
         local recs = portalCache[game.PlaceId]
         local rec = recs and recs[label]
         if rec then
@@ -1037,6 +1054,7 @@ floorDD = floorGroup:AddDropdown("Floors", {
     Default = nil,
     MaxVisibleDropdownItems = 14,
     Callback = function(label)
+        pcall(function() floorDD:CloseDropdown() end)
         local id = floorLabelToId[label]
         if id then travelToFloor(id) end
     end,
@@ -1133,7 +1151,10 @@ upgDD = upgGroup:AddDropdown("UpgradeItemDD", {
     Values = {},
     Searchable = true,
     MaxVisibleDropdownItems = 12,
-    Callback = function(v) upgradeItemName = v or "" end,
+    Callback = function(v)
+        upgradeItemName = v or ""
+        pcall(function() upgDD:CloseDropdown() end)
+    end,
 })
 upgGroup:AddButton({ Text = "Refresh item list", Func = refreshUpgradeItems })
 upgGroup:AddButton({
@@ -1584,7 +1605,9 @@ UserInput.InputBegan:Connect(function(input, processed)
     end
 end)
 
--- hover
+-- hover (+ auto travel: warps toward the selected target when no matching
+-- mob is loaded nearby, until it streams in and hovering takes over)
+local nextAutoTravel = 0
 RunService.Heartbeat:Connect(function()
     if not (masterOn and T.HoverFarm) then return end
     local ok, err = pcall(function()
@@ -1596,6 +1619,10 @@ RunService.Heartbeat:Connect(function()
                 target.hrp.Position + Vector3.new(0, T.HoverHeight, 0),
                 target.hrp.Position)
             hrp.AssemblyLinearVelocity = Vector3.zero
+        elseif T.AutoTravel and T.TargetOnly ~= "" and os.clock() > nextAutoTravel then
+            nextAutoTravel = os.clock() + 5
+            statusText = "traveling to " .. T.TargetOnly .. "..."
+            task.spawn(function() pcall(teleportToMob, T.TargetOnly) end)
         end
     end)
     if not ok then statusText = "hover err: " .. tostring(err):sub(1, 60) end
@@ -1667,4 +1694,4 @@ task.spawn(function()
     end
 end)
 
-print("[MajesticModz SB2 Hub] v28 (Linoria UI) loaded OK - static boss/miniboss teleport coords.")
+print("[MajesticModz SB2 Hub] v29 (Linoria UI) loaded OK - dropdowns close on select, auto travel to target.")
