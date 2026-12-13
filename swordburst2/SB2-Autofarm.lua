@@ -1,8 +1,8 @@
--- MajesticModz'z SB2 Hub - v39 (Linoria UI)
+-- MajesticModz'z SB2 Hub - v40 (Linoria UI)
 -- Repo: https://github.com/GaigeWill/Scripts
 -- UI: LinoriaLib by violin-suzutsuki/mstudio45 (https://github.com/mstudio45/LinoriaLib)
 
-print("[MajesticModz SB2 Hub] v39 (Linoria UI) starting...")
+print("[MajesticModz SB2 Hub] v40 (Linoria UI) starting...")
 
 local Players = game:GetService("Players")
 local UserInput = game:GetService("UserInputService")
@@ -645,7 +645,7 @@ installRemoteHook = function()
     end)
 end
 pcall(installRemoteHook)
-print("[v39] remote hook ok")
+print("[v40] remote hook ok")
 
 ----------------------------------------------------------------
 -- AUTO DISMANTLER (remote format from public SB2 scripts:
@@ -1774,6 +1774,77 @@ labGroup:AddButton({
         end)
     end,
 })
+labGroup:AddButton({
+    Text = "UseItem count: 99 (own 1)",
+    Func = function()
+        local it = labItem()
+        if not it then Library:Notify("Pick a lab item first") return end
+        local fn = ReplicatedStorage:FindFirstChild("Function")
+        if not fn then return end
+        print("[Lab] UseItem x99 on " .. it.Name .. " (vel/crystal count before, please)")
+        task.spawn(function()
+            local ok, res = pcall(function() return fn:InvokeServer("Equipment", {"UseItem", it, 99}) end)
+            print("[Lab] UseItem x99 -> ok=" .. tostring(ok) .. " res=" .. tostring(res))
+        end)
+    end,
+})
+labGroup:AddButton({
+    Text = "UseItem count: -5 (un-dupe?)",
+    Func = function()
+        local it = labItem()
+        if not it then Library:Notify("Pick a lab item first") return end
+        local fn = ReplicatedStorage:FindFirstChild("Function")
+        if not fn then return end
+        print("[Lab] UseItem x-5 on " .. it.Name)
+        task.spawn(function()
+            local ok, res = pcall(function() return fn:InvokeServer("Equipment", {"UseItem", it, -5}) end)
+            print("[Lab] UseItem x-5 -> ok=" .. tostring(ok) .. " res=" .. tostring(res))
+        end)
+    end,
+})
+labGroup:AddButton({
+    Text = "Race: Delete + UseItem",
+    Func = function()
+        local it = labItem()
+        if not it then Library:Notify("Pick a lab item first") return end
+        print("[Lab] Delete+UseItem race on " .. it.Name)
+        task.spawn(function()
+            local ok, res = fireEquipment({"UseItem", it, 1})
+            print("[Lab] race UseItem -> ok=" .. tostring(ok) .. " res=" .. tostring(res))
+        end)
+        task.spawn(function()
+            local ok, res = fireEquipment({"Delete", it})
+            print("[Lab] race Delete -> ok=" .. tostring(ok) .. " res=" .. tostring(res))
+        end)
+    end,
+})
+labGroup:AddButton({
+    Text = "Dump profile + inventory",
+    Func = function()
+        local prof = ReplicatedStorage:FindFirstChild("Profiles")
+        prof = prof and prof:FindFirstChild(LocalPlayer.Name)
+        if not prof then
+            print("[Lab] no profile found")
+            return
+        end
+        local out = {}
+        for _, c in ipairs(prof:GetChildren()) do
+            local extra = ""
+            if c:IsA("Folder") then
+                extra = " {" .. #c:GetChildren() .. " children: "
+                local names = {}
+                for i, cc in ipairs(c:GetChildren()) do
+                    if i > 12 then break end
+                    table.insert(names, cc.Name .. "(" .. cc.ClassName .. ")")
+                end
+                extra = extra .. table.concat(names, ", ") .. "}"
+            end
+            table.insert(out, c.Name .. " (" .. c.ClassName .. ")" .. extra)
+        end
+        print("[Lab] profile folders:\n" .. table.concat(out, "\n"))
+        Library:Notify("Profile dumped to console")
+    end,
+})
 labGroup:AddLabel("Each button fires concurrent Equipment invokes on one item to probe server-side race conditions. Test with cheap items; if a result doubles your vel/crystals, we found a dupe vector.", true)
 task.spawn(function()
     local ev = ReplicatedStorage:WaitForChild("Event", 10)
@@ -2338,4 +2409,4 @@ task.spawn(function()
     end
 end)
 
-print("[MajesticModz SB2 Hub] v39 (Linoria UI) loaded OK - free-shop probes.")
+print("[MajesticModz SB2 Hub] v40 (Linoria UI) loaded OK - UseItem count probes + profile dump.")
