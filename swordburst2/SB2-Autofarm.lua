@@ -605,11 +605,14 @@ installRemoteHook = function()
     end
 
     -- outgoing (client -> server): combat capture + logging + floor teleport detection
+    -- NOTE: cache TeleportService OUTSIDE the hook - calling GetService inside a
+    -- namecall hook recurses infinitely (GetService is itself a namecall) and crashes
+    local TeleportService = game:GetService("TeleportService")
     pcall(function()
         local old
         old = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
             local m = getnamecallmethod()
-            if self == game:GetService("TeleportService") and (m == "Teleport" or m == "TeleportToPlaceInstance") then
+            if self == TeleportService and (m == "Teleport" or m == "TeleportToPlaceInstance") then
                 print("[SB2] FLOOR TELEPORT to place: " .. tostring((...)))
                 return old(self, ...)
             end
