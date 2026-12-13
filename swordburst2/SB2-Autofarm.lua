@@ -1,7 +1,7 @@
 -- MajesticModz'z SB2 Hub - v11
 -- Repo: https://github.com/GaigeWill/Scripts
 
-print("[MajesticModz SB2 Hub] v19 starting...")
+print("[MajesticModz SB2 Hub] v20 starting...")
 local Players = game:GetService("Players")
 local UserInput = game:GetService("UserInputService")
 local TweenService = game:GetService("TweenService")
@@ -49,6 +49,7 @@ local FLOOR_ORDER = {
     {id = 555980327, label = "Floor 3"},
     {id = 572487908, label = "Floor 4"},
     {id = 580239979, label = "Floor 5"},
+    {id = 566212942, label = "Floor 6 - Helmfirth (town)"},
     {id = 582198062, label = "Floor 7"},
     {id = 548878321, label = "Floor 8"},
     {id = 573267292, label = "Floor 9"},
@@ -132,12 +133,14 @@ local function listMobs()
     return mobsFolder and mobsFolder:GetChildren() or {}
 end
 
-local function findMobs(rootPos)
+-- respectTarget: true = only the selected mob type (hover target);
+-- false = ALL mobs (the kill aura hits everything in range regardless of selection)
+local function findMobs(rootPos, respectTarget)
     local mobs = {}
     for _, d in ipairs(listMobs()) do
         if isMob(d) then
             local hrp = d:FindFirstChild("HumanoidRootPart")
-            if hrp and (T.TargetOnly == "" or d.Name == T.TargetOnly) then
+            if hrp and (not respectTarget or T.TargetOnly == "" or d.Name == T.TargetOnly) then
                 table.insert(mobs, {model = d, hrp = hrp, dist = (hrp.Position - rootPos).Magnitude})
             end
         end
@@ -155,7 +158,7 @@ local function pickTarget(hrp)
         end
         currentTarget = nil
     end
-    local mobs = findMobs(hrp.Position)
+    local mobs = findMobs(hrp.Position, true)
     if #mobs > 0 then
         currentTarget = mobs[1]
         return currentTarget
@@ -603,8 +606,14 @@ local RARITIES = {
 }
 local NON_NAMES = { ["loot"] = true, ["drop"] = true, ["drops"] = true, ["item"] = true, ["items"] = true, ["reward"] = true }
 
+local lastDropSig, lastDropTime = "", 0
 local function recordDrop(name, rarity)
     if not name or name == "" then return end
+    -- dedupe: the same drop can be seen by multiple watchers within moments
+    local sig = tostring(name) .. "|" .. tostring(rarity)
+    local now = os.clock()
+    if sig == lastDropSig and now - lastDropTime < 3 then return end
+    lastDropSig, lastDropTime = sig, now
     table.insert(dropLog, 1, {
         time = os.date("%H:%M:%S"),
         name = name,
@@ -612,6 +621,7 @@ local function recordDrop(name, rarity)
     })
     if #dropLog > 100 then table.remove(dropLog) end
     if dropLogUI then dropLogUI() end
+    print("[DropLog] " .. tostring(rarity) .. " - " .. tostring(name))
 end
 
 local function parseDropArgs(v, depth)
@@ -787,7 +797,7 @@ installRemoteHook = function()
     end)
 end
 pcall(installRemoteHook)
-print("[v19] remote hook ok")
+print("[v20] remote hook ok")
 
 -- status readout
 local Status = Instance.new("TextLabel")
@@ -1231,6 +1241,40 @@ do
 end
 dropLogUI()
 
+-- drop scanner: notifications often UPDATE an existing label's .Text instead of
+-- creating a new one, so DescendantAdded never fires. Poll all visible labels
+-- for rarity keywords instead - catches both new and updated text.
+task.spawn(function()
+    local seen = {} -- text -> last-seen clock time
+    while Screen.Parent do
+        pcall(function()
+            local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+            if pg then
+                local now = os.clock()
+                for _, d in ipairs(pg:GetDescendants()) do
+                    if d:IsA("TextLabel") and type(d.Text) == "string" and #d.Text > 3 then
+                        local low = d.Text:lower()
+                        for r in pairs(RARITIES) do
+                            if low:find(r, 1, true) then
+                                local lastSeen = seen[d.Text] or 0
+                                if now - lastSeen > 20 then
+                                    seen[d.Text] = now
+                                    recordDrop(d.Text, RARITIES[r])
+                                    if T.RemoteLog then print("[GuiScan] " .. d.Text) end
+                                else
+                                    seen[d.Text] = now
+                                end
+                                break
+                            end
+                        end
+                    end
+                end
+            end
+        end)
+        task.wait(0.5)
+    end
+end)
+
 local settings = newTab("Settings")
 local setSec = newSection(settings, "Hotkeys")
 addKeybind(setSec, "Pause All (master toggle)", T.ToggleKey, function(key) end)
@@ -1331,7 +1375,7 @@ task.spawn(function()
                     end
                     if T.KillAura then
                         if not lastCombatPayload then trySelfArm() end
-                        local mobs = findMobs(hrp.Position)
+                        local mobs = findMobs(hrp.Position, false) -- aura ignores mob selection
                         local hitCount = 0
                         for _, m in ipairs(mobs) do
                             if m.dist <= T.AttackRange then
@@ -1355,8 +1399,7 @@ task.spawn(function()
                         else
                             local t = mobs[1]
                             Status.Text = t and string.format("nearest %s at %.0fst (out of range)",
-                                t.model.Name, t.dist) or "no mobs" ..
-                                (T.TargetOnly ~= "" and (" matching '" .. T.TargetOnly .. "'") or "")
+                                t.model.Name, t.dist) or "no mobs on this floor"
                         end
                     else
                         local t = pickTarget(hrp)
@@ -1376,4 +1419,4 @@ task.spawn(function()
     end
 end)
 
-print("[MajesticModz SB2 Hub] v19 loaded OK - combo cycle, broad boss scan, drop parse v2.")
+print("[MajesticModz SB2 Hub] v20 loaded OK - combo cycle, broad boss scan, drop parse v2.")
