@@ -1,8 +1,8 @@
--- MajesticModz'z SB2 Hub - v25 (Linoria UI)
+-- MajesticModz'z SB2 Hub - v26 (Linoria UI)
 -- Repo: https://github.com/GaigeWill/Scripts
 -- UI: LinoriaLib by violin-suzutsuki/mstudio45 (https://github.com/mstudio45/LinoriaLib)
 
-print("[MajesticModz SB2 Hub] v25 (Linoria UI) starting...")
+print("[MajesticModz SB2 Hub] v26 (Linoria UI) starting...")
 
 local Players = game:GetService("Players")
 local UserInput = game:GetService("UserInputService")
@@ -51,6 +51,7 @@ local dropLog = {}      -- {time, name, rarity} newest first
 local dropLogUI = nil   -- redraw fn, set when Drop Log tab builds
 local recentHits = {}   -- hits/sec meter
 local statusText = "idle"
+local TELE = { fired = false } -- set when the game itself calls TeleportService
 
 ----------------------------------------------------------------
 -- FLOOR DATA (persisted)
@@ -329,6 +330,10 @@ local RARITY_COLORS = {
     ["?"] = Color3.fromRGB(150, 150, 150),
 }
 local NON_NAMES = { ["loot"] = true, ["drop"] = true, ["drops"] = true, ["item"] = true, ["items"] = true, ["reward"] = true }
+-- longest keyword first so "uncommon" is checked before its substring "common"
+local RARITY_ORDER = {}
+for r in pairs(RARITIES) do table.insert(RARITY_ORDER, r) end
+table.sort(RARITY_ORDER, function(a, b) return #a > #b end)
 
 local lastDropSig, lastDropTime = "", 0
 local function recordDrop(name, rarity)
@@ -411,6 +416,7 @@ installRemoteHook = function()
         old = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
             local m = getnamecallmethod()
             if self == TeleportService and (m == "Teleport" or m == "TeleportToPlaceInstance") then
+                TELE.fired = true
                 print("[SB2] FLOOR TELEPORT to place: " .. tostring((...)))
                 return old(self, ...)
             end
@@ -480,7 +486,7 @@ installRemoteHook = function()
     end)
 end
 pcall(installRemoteHook)
-print("[v25] remote hook ok")
+print("[v26] remote hook ok")
 
 ----------------------------------------------------------------
 -- AUTO DISMANTLER (remote format from public SB2 scripts:
@@ -600,6 +606,7 @@ local Window = Library:CreateWindow({
 local Tabs = {
     Main = Window:AddTab("Main"),
     Teleport = Window:AddTab("Teleport"),
+    Upgrader = Window:AddTab("Upgrader"),
     Drops = Window:AddTab("Drop Log"),
     UISettings = Window:AddTab("UI Settings"),
 }
@@ -871,10 +878,26 @@ local floorDD = nil
 local floorLabelToId = {}
 local function travelToFloor(id)
     local fn = ReplicatedStorage:FindFirstChild("Function")
-    if fn then
-        print("[SB2] teleporting to floor " .. id)
-        task.spawn(function() pcall(function() fn:InvokeServer("Teleport", id) end) end)
+    if not fn then
+        print("[SB2] floor travel: Function remote not found")
+        return
     end
+    print("[SB2] teleporting to floor " .. id)
+    TELE.fired = false
+    task.spawn(function()
+        local ok, res = pcall(function() return fn:InvokeServer("Teleport", id) end)
+        print("[SB2] Teleport invoke -> ok=" .. tostring(ok) .. " result=" .. tostring(res))
+        -- if the game's own teleport never started within 4s, fall back to a
+        -- direct TeleportService hop (the server sometimes ignores the remote
+        -- when you're nowhere near a portal, e.g. standing in Helmfirth)
+        task.delay(4, function()
+            if not TELE.fired and not Library.Unloaded then
+                print("[SB2] remote teleport didn't fire - falling back to TeleportService")
+                Library:Notify("Teleport remote ignored - forcing teleport")
+                pcall(function() game:GetService("TeleportService"):Teleport(id, LocalPlayer) end)
+            end
+        end)
+    end)
 end
 floorDD = floorGroup:AddDropdown("Floors", {
     Text = "Floor",
@@ -928,6 +951,117 @@ floorUI = function()
     floorInfoLabel:SetText("Current place: " .. game.PlaceId .. " (" .. (floorNames[game.PlaceId] or "?") .. ")")
 end
 floorUI()
+
+----------------------------------------------------------------
+-- UPGRADER TAB
+-- captured payload: Event:FireServer("Equipment", {"Upgrade", item, 4, 0})
+-- server confirms via: Event.OnClientEvent("UI", {1="Upgrade", 2="UpgradeCompleted", ...})
+----------------------------------------------------------------
+local upgGroup = Tabs.Upgrader:AddLeftGroupbox("Upgrade Item")
+local upgradeItemName = ""
+local autoUpgrade = false
+local upgradeCount = 0
+local upgDD = nil
+local upgCountLabel = nil
+local autoUpgToggle = nil
+
+local function findInvItem(name)
+    local inv = getInventory()
+    if not inv then return nil end
+    for _, it in ipairs(inv:GetChildren()) do
+        if it.Name == name and not it:FindFirstChild("Count") then return it end
+    end
+    return nil
+end
+
+local function fireUpgrade(item)
+    local ev = ReplicatedStorage:FindFirstChild("Event")
+    if ev then ev:FireServer("Equipment", {"Upgrade", item, 4, 0}) end
+end
+
+local function refreshUpgradeItems()
+    local inv = getInventory()
+    local names = {}
+    if inv then
+        for _, it in ipairs(inv:GetChildren()) do
+            if not it:FindFirstChild("Count") and not isEquippedItem(it) then
+                if not table.find(names, it.Name) then table.insert(names, it.Name) end
+            end
+        end
+    end
+    table.sort(names)
+    if upgDD then
+        pcall(function() upgDD:SetValues(names) end)
+    end
+    return names
+end
+
+upgDD = upgGroup:AddDropdown("UpgradeItemDD", {
+    Text = "Item",
+    Values = {},
+    Searchable = true,
+    MaxVisibleDropdownItems = 12,
+    Callback = function(v) upgradeItemName = v or "" end,
+})
+upgGroup:AddButton({ Text = "Refresh item list", Func = refreshUpgradeItems })
+upgGroup:AddButton({
+    Text = "Upgrade Selected Once",
+    Func = function()
+        if upgradeItemName == "" then
+            Library:Notify("Pick an item first")
+            return
+        end
+        local it = findInvItem(upgradeItemName)
+        if it then
+            fireUpgrade(it)
+            print("[Upgrader] upgrade sent: " .. upgradeItemName)
+        else
+            Library:Notify("Item not found in inventory - refresh the list")
+        end
+    end,
+})
+autoUpgToggle = upgGroup:AddToggle("AutoUpgrade", {
+    Text = "Auto Upgrade (selected item)",
+    Default = false,
+    Callback = function(v) autoUpgrade = v end,
+})
+upgCountLabel = upgGroup:AddLabel("Upgrades completed: 0")
+upgGroup:AddLabel("Works from any floor - replays the blacksmith upgrade remote. Crystals are consumed as normal, so watch your stock.", true)
+task.delay(3, refreshUpgradeItems)
+
+-- count server-confirmed upgrades
+task.spawn(function()
+    local ev = ReplicatedStorage:WaitForChild("Event", 10)
+    if not ev then return end
+    ev.OnClientEvent:Connect(function(...)
+        local a1, a2 = ...
+        if typeof(a1) == "string" and a1 == "UI" and typeof(a2) == "table" and a2[1] == "Upgrade" then
+            upgradeCount = upgradeCount + 1
+            if upgCountLabel then
+                pcall(function() upgCountLabel:SetText("Upgrades completed: " .. upgradeCount) end)
+            end
+            print("[Upgrader] server response: " .. tostring(a2[2]))
+        end
+    end)
+end)
+
+-- auto upgrade loop: fires every 1.2s while enabled; stops itself if the
+-- item vanishes from the inventory
+task.spawn(function()
+    while not Library.Unloaded do
+        task.wait(1.2)
+        if autoUpgrade and upgradeItemName ~= "" then
+            local it = findInvItem(upgradeItemName)
+            if it then
+                fireUpgrade(it)
+            else
+                autoUpgrade = false
+                pcall(function() autoUpgToggle:SetValue(false) end)
+                Library:Notify("Item no longer in inventory - auto upgrade off")
+            end
+        end
+    end
+end)
 
 ----------------------------------------------------------------
 -- DROP LOG TAB (color-coded by rarity)
@@ -1017,16 +1151,21 @@ task.spawn(function()
                 for _, d in ipairs(pg:GetDescendants()) do
                     if d:IsA("TextLabel") and type(d.Text) == "string" and #d.Text > 3
                         and not (Library.ScreenGui and d:IsDescendantOf(Library.ScreenGui)) then
-                        local low = d.Text:lower()
-                        for r in pairs(RARITIES) do
-                            if low:find(r, 1, true) then
-                                local lastSeen = seen[d.Text] or 0
+                        local txt = d.Text
+                        local low = " " .. txt:lower():gsub("%s+", " ") .. " "
+                        for _, r in ipairs(RARITY_ORDER) do
+                            if low:find(" " .. r, 1, true) then
+                                local trimmed = txt:lower():gsub("^%s+", ""):gsub("%s+$", "")
+                                if trimmed == r then
+                                    break -- bare rarity tag (tooltip), not a drop
+                                end
+                                local lastSeen = seen[txt] or 0
                                 if now - lastSeen > 20 then
-                                    seen[d.Text] = now
-                                    recordDrop(d.Text, RARITIES[r])
-                                    if T.RemoteLog then print("[GuiScan] " .. d.Text) end
+                                    seen[txt] = now
+                                    recordDrop(txt, RARITIES[r])
+                                    if T.RemoteLog then print("[GuiScan] " .. txt) end
                                 else
-                                    seen[d.Text] = now
+                                    seen[txt] = now
                                 end
                                 break
                             end
@@ -1264,6 +1403,7 @@ task.spawn(function()
         task.wait(15)
         pcall(refreshMobData)
         pcall(refreshPortalData)
+        pcall(refreshUpgradeItems)
         if floorUI then pcall(floorUI) end
     end
 end)
@@ -1382,4 +1522,4 @@ task.spawn(function()
     end
 end)
 
-print("[MajesticModz SB2 Hub] v25 (Linoria UI) loaded OK - menu key, target feedback, drop log redraw fix.")
+print("[MajesticModz SB2 Hub] v26 (Linoria UI) loaded OK - upgrader tab, floor teleport fallback, rarity word-match.")
