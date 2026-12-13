@@ -1,4 +1,4 @@
--- MajesticModz'z SB2 Hub - v9
+-- MajesticModz'z SB2 Hub - v10
 -- Repo: https://github.com/GaigeWill/Scripts
 
 local Players = game:GetService("Players")
@@ -16,26 +16,27 @@ local T = {
     KillAura = false,
     AttackRange = 14,
     AttackRate = 0.1,
-    HitsPerSwing = 3,    -- remote hits fired per attack tick (the melt)
-    AutoPickup = false,
+    HitsPerSwing = 3,
     TargetOnly = "",
-    HoverFarm = false,   -- OFF by default: you toggle it yourself
+    HoverFarm = false,
     HoverHeight = 9,
     WalkSpeed = 16,
     JumpPower = 50,
     ToggleKey = Enum.KeyCode.F,
     RemoteLog = false,
     RGBOn = true,
-    RGBSpeed = 1.5,      -- hue cycles faster with higher values
+    RGBSpeed = 1.5,
 }
 
 local masterOn = true
 local installRemoteHook
 local lastCombatPayload
-local rgbKnobs = {} -- toggle knobs that glow RGB while ON: {knob, getState}
+local rgbKnobs = {}
+local dropLog = {}     -- {time, name, rarity}
+local dropLogUI = nil  -- set when Drop Log tab builds; function to redraw
 
 ----------------------------------------------------------------
--- MOB LOGIC (SB2 custom entities: Model -> Entity -> Health/MobId)
+-- MOB LOGIC
 ----------------------------------------------------------------
 local function getChar()
     local c = LocalPlayer.Character
@@ -57,11 +58,14 @@ local function isMob(model)
     return mobHealth(model) > 0
 end
 
+local function listMobs()
+    local mobsFolder = workspace:FindFirstChild("Mobs")
+    return mobsFolder and mobsFolder:GetChildren() or {}
+end
+
 local function findMobs(rootPos)
     local mobs = {}
-    local mobsFolder = workspace:FindFirstChild("Mobs")
-    local list = mobsFolder and mobsFolder:GetChildren() or workspace:GetChildren()
-    for _, d in ipairs(list) do
+    for _, d in ipairs(listMobs()) do
         if isMob(d) then
             local hrp = d:FindFirstChild("HumanoidRootPart")
             if hrp and (T.TargetOnly == "" or d.Name == T.TargetOnly) then
@@ -118,8 +122,6 @@ local function swing(target)
     end
 end
 
--- activate the equipped weapon so the GAME fires its own attack remote once,
--- which our hook captures - that arms the kill aura without a manual swing
 local lastArmAttempt = 0
 local function trySelfArm()
     if lastCombatPayload then return true end
@@ -134,26 +136,51 @@ local function trySelfArm()
     return lastCombatPayload ~= nil
 end
 
-local function pickupDrops()
-    local char, hrp = getChar()
-    if not hrp then return end
-    for _, d in ipairs(workspace:GetChildren()) do
-        if d:IsA("BasePart") and (d.Name == "Col" or d.Name == "Drop") then
-            if (d.Position - hrp.Position).Magnitude < 250 then
-                hrp.CFrame = CFrame.new(d.Position + Vector3.new(0, 3, 0))
-                task.wait(0.1)
+----------------------------------------------------------------
+-- MOB INFO (selector + boss list)
+----------------------------------------------------------------
+local function collectMobInfo()
+    local info, order = {}, {}
+    for _, m in ipairs(listMobs()) do
+        local entity = m:FindFirstChild("Entity")
+        if entity and entity:FindFirstChild("Health") then
+            if not info[m.Name] then
+                info[m.Name] = {}
+                table.insert(order, m.Name)
+            end
+            local rec = info[m.Name]
+            local diff = entity:FindFirstChild("Difficulty")
+            if diff and diff.Value ~= "" then rec.difficulty = diff.Value end
+            local drops = entity:FindFirstChild("Drops")
+            if drops then
+                rec.drops = rec.drops or {}
+                for _, d in ipairs(drops:GetChildren()) do
+                    if d:IsA("StringValue") then
+                        table.insert(rec.drops, d.Value ~= "" and d.Value or d.Name)
+                    else
+                        table.insert(rec.drops, d.Name)
+                    end
+                end
             end
         end
     end
+    return info, order
+end
+
+local function isBossRecord(rec, name)
+    local n = name:lower()
+    if n:find("boss", 1, true) then return true end
+    if rec.difficulty and rec.difficulty:lower():find("boss", 1, true) then return true end
+    return false
 end
 
 ----------------------------------------------------------------
--- UI LIBRARY (Linoria-style, black + RGB accents)
+-- UI LIBRARY
 ----------------------------------------------------------------
 local BACK     = Color3.fromRGB(22, 22, 22)
 local SECTION  = Color3.fromRGB(28, 28, 28)
 local ITEM     = Color3.fromRGB(35, 35, 35)
-local ACCENT   = Color3.fromRGB(126, 72, 224) -- static purple for headers/sliders
+local ACCENT   = Color3.fromRGB(126, 72, 224)
 local TEXT     = Color3.fromRGB(235, 235, 235)
 local DIMTEXT  = Color3.fromRGB(160, 160, 160)
 
@@ -188,7 +215,6 @@ TopBar.BorderSizePixel = 0
 TopBar.Parent = Main
 Instance.new("UICorner", TopBar).CornerRadius = UDim.new(0, 6)
 
--- RGB title (color driven by the heartbeat loop below)
 local Title = Instance.new("TextLabel")
 Title.BackgroundTransparency = 1
 Title.Position = UDim2.fromOffset(12, 0)
@@ -378,7 +404,7 @@ local function addToggle(sec, text, default, callback)
             Position = state and UDim2.new(1, -14, 0, 2) or UDim2.fromOffset(2, 2),
         }):Play()
         if not state then
-            knob.BackgroundColor3 = DIMTEXT -- off: static grey; on: RGB loop takes over
+            knob.BackgroundColor3 = DIMTEXT
         end
     end
     render()
@@ -492,41 +518,60 @@ local function addKeybind(sec, text, defaultKey, callback)
 end
 
 ----------------------------------------------------------------
--- MOB SELECTOR DATA
+-- REMOTE HOOK (combat capture + drop log + floor teleport logging)
 ----------------------------------------------------------------
-local function collectMobInfo()
-    local info, order = {}, {}
-    local mobsFolder = workspace:FindFirstChild("Mobs")
-    if not mobsFolder then return info, order end
-    for _, m in ipairs(mobsFolder:GetChildren()) do
-        local entity = m:FindFirstChild("Entity")
-        if entity and entity:FindFirstChild("Health") then
-            if not info[m.Name] then
-                info[m.Name] = {}
-                table.insert(order, m.Name)
-            end
-            local rec = info[m.Name]
-            local diff = entity:FindFirstChild("Difficulty")
-            if diff and diff.Value ~= "" then rec.difficulty = diff.Value end
-            local drops = entity:FindFirstChild("Drops")
-            if drops then
-                rec.drops = rec.drops or {}
-                for _, d in ipairs(drops:GetChildren()) do
-                    if d:IsA("StringValue") then
-                        table.insert(rec.drops, d.Value ~= "" and d.Value or d.Name)
-                    else
-                        table.insert(rec.drops, d.Name)
-                    end
-                end
-            end
-        end
-    end
-    return info, order
+local RARITIES = {
+    common = "Common", uncommon = "Uncommon", rare = "Rare", epic = "Epic",
+    legendary = "Legendary", mythic = "Mythic", unique = "Unique", exotic = "Exotic",
+    uncommonly = nil,
+}
+local NON_NAMES = { ["loot"] = true, ["drop"] = true, ["drops"] = true, ["item"] = true, ["items"] = true, ["reward"] = true }
+
+local function recordDrop(name, rarity)
+    if not name or name == "" then return end
+    table.insert(dropLog, 1, {
+        time = os.date("%H:%M:%S"),
+        name = name,
+        rarity = rarity or "?",
+    })
+    if #dropLog > 100 then table.remove(dropLog) end
+    if dropLogUI then dropLogUI() end
 end
 
-----------------------------------------------------------------
--- REMOTE LOGGER + COMBAT CAPTURE (installed at startup, dormant)
-----------------------------------------------------------------
+local function parseDropArgs(v, depth)
+    depth = depth or 0
+    if depth > 5 then return end
+    local ty = typeof(v)
+    if ty == "table" then
+        -- direct field style: {Name=..., Rarity=...} or {Item=..., Rarity=...}
+        local name = v.Name or v.name or v.Item or v.item
+        local rarity = v.Rarity or v.rarity
+        if typeof(name) == "string" and typeof(rarity) == "string" then
+            recordDrop(name, rarity)
+            return
+        end
+        -- array style: {"Loot", "Epic Sword", "Epic"} etc.
+        local foundName, foundRarity
+        for _, val in pairs(v) do
+            if typeof(val) == "string" then
+                local low = val:lower()
+                if RARITIES[low] then
+                    foundRarity = RARITIES[low]
+                elseif not NON_NAMES[low] and #low > 2 and not low:find(" ", 1, true) then
+                    if not foundName then foundName = val end
+                end
+            elseif typeof(val) == "table" then
+                parseDropArgs(val, depth + 1)
+            end
+        end
+        if foundName and foundRarity then
+            recordDrop(foundName, foundRarity)
+        end
+    elseif ty == "Instance" then
+        if v:IsA("Tool") or v:IsA("ModuleScript") then return end
+    end
+end
+
 local remoteHooked = false
 installRemoteHook = function()
     if remoteHooked then return end
@@ -544,10 +589,6 @@ installRemoteHook = function()
             return "{" .. table.concat(parts, ", ") .. "}"
         elseif ty == "Instance" then
             return v.Name .. "(" .. v.ClassName .. ")"
-        elseif ty == "Vector3" then
-            return string.format("V3(%.1f,%.1f,%.1f)", v.X, v.Y, v.Z)
-        elseif ty == "CFrame" then
-            return "CF(" .. ser(v.Position, depth + 1) .. ")"
         elseif ty == "string" then
             local clean = true
             for i = 1, #v do
@@ -563,10 +604,15 @@ installRemoteHook = function()
         end
     end
 
+    -- outgoing (client -> server): combat capture + logging + floor teleport detection
     pcall(function()
         local old
         old = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
             local m = getnamecallmethod()
+            if self == game:GetService("TeleportService") and (m == "Teleport" or m == "TeleportToPlaceInstance") then
+                print("[SB2] FLOOR TELEPORT to place: " .. tostring((...)))
+                return old(self, ...)
+            end
             if (m == "FireServer" or m == "InvokeServer") and self.Name ~= "Function" then
                 local args = table.pack(...)
                 if not (typeof(args[1]) == "string" and args[1] == "SpawnableTriggers") then
@@ -586,8 +632,36 @@ installRemoteHook = function()
             return old(self, ...)
         end))
     end)
+
+    -- incoming (server -> client): drop log detection
+    pcall(function()
+        local ev = ReplicatedStorage:FindFirstChild("Event")
+        if ev then
+            ev.OnClientEvent:Connect(function(...)
+                local args = table.pack(...)
+                -- only inspect events that look loot-ish to avoid parsing all traffic
+                for i = 1, args.n do
+                    local a = args[i]
+                    if typeof(a) == "table" then
+                        local hasRarityKey = a.Rarity or a.rarity
+                        local firstStr = typeof(args[1]) == "string" and args[1]:lower() or ""
+                        if hasRarityKey or firstStr == "loot" or firstStr == "drop" or firstStr == "drops" then
+                            parseDropArgs(a)
+                        end
+                    end
+                end
+                if T.RemoteLog then
+                    local parts = {}
+                    for i = 1, args.n do
+                        parts[i] = ser(args[i])
+                    end
+                    print("[RemoteLog IN] " .. table.concat(parts, " | "))
+                end
+            end)
+        end
+    end)
 end
-installRemoteHook() -- always on at startup: arms kill aura via trySelfArm + captures manual swings
+installRemoteHook()
 
 -- status readout
 local Status = Instance.new("TextLabel")
@@ -619,7 +693,7 @@ Watermark.Parent = Screen
 Instance.new("UICorner", Watermark).CornerRadius = UDim.new(0, 4)
 
 ----------------------------------------------------------------
--- BUILD THE HUB (single Main page + Settings)
+-- BUILD THE HUB
 ----------------------------------------------------------------
 local main = newTab("Main")
 
@@ -631,11 +705,12 @@ addSlider(farmSec, "Attack Range", 5, 30, 14, function(v) T.AttackRange = v end)
 addSlider(farmSec, "Attack Rate (s)", 0.03, 0.5, 0.1, function(v) T.AttackRate = v end)
 addSlider(farmSec, "Hits Per Swing", 1, 10, 3, function(v) T.HitsPerSwing = v end)
 
+-- mob selector (refresh button lives OUTSIDE the rebuilt list so it can't destroy itself)
 local lootSec = newSection(main, "Mob Selector (this server)")
-local mobButtons = {}
+local selectorButtons = {}
 local function refreshMobList()
-    for _, b in ipairs(mobButtons) do b:Destroy() end
-    mobButtons = {}
+    for _, b in ipairs(selectorButtons) do b:Destroy() end
+    selectorButtons = {}
     local info, order = collectMobInfo()
     local all = Instance.new("TextButton")
     all.BackgroundColor3 = T.TargetOnly == "" and ACCENT or ITEM
@@ -652,7 +727,7 @@ local function refreshMobList()
         currentTarget = nil
         refreshMobList()
     end)
-    table.insert(mobButtons, all)
+    table.insert(selectorButtons, all)
     for _, name in ipairs(order) do
         local rec = info[name]
         local dropText = ""
@@ -679,18 +754,18 @@ local function refreshMobList()
             currentTarget = nil
             refreshMobList()
         end)
-        table.insert(mobButtons, btn)
+        table.insert(selectorButtons, btn)
     end
     if #order == 0 then
         local none = Instance.new("TextLabel")
         none.BackgroundTransparency = 1
-        none.Text = "  no mobs found - hit Refresh"
+        none.Text = "  no mobs found yet - they may still be loading"
         none.TextXAlignment = Enum.TextXAlignment.Left
         none.TextColor3 = DIMTEXT
         none.Font = Enum.Font.Gotham
         none.TextSize = 12
         lootSec(none, 20)
-        table.insert(mobButtons, none)
+        table.insert(selectorButtons, none)
     end
 end
 do
@@ -705,12 +780,65 @@ do
     lootSec(refresh, 28)
     Instance.new("UICorner", refresh).CornerRadius = UDim.new(0, 4)
     refresh.MouseButton1Click:Connect(refreshMobList)
-    table.insert(mobButtons, refresh)
 end
 refreshMobList()
 
-local dropSec = newSection(main, "Drops")
-addToggle(dropSec, "Auto Pickup Drops", false, function(v) T.AutoPickup = v end)
+-- bosses / mini bosses: go directly to them
+local bossSec = newSection(main, "Bosses & Mini Bosses (teleport to)")
+local bossButtons = {}
+local function refreshBossList()
+    for _, b in ipairs(bossButtons) do b:Destroy() end
+    bossButtons = {}
+    local info, order = collectMobInfo()
+    local found = 0
+    for _, name in ipairs(order) do
+        local rec = info[name]
+        if isBossRecord(rec, name) then
+            found = found + 1
+            local btn = Instance.new("TextButton")
+            btn.BackgroundColor3 = ITEM
+            btn.BorderSizePixel = 0
+            btn.Text = "  Go to  " .. name .. (rec.difficulty and ("  [" .. rec.difficulty .. "]") or "")
+            btn.TextXAlignment = Enum.TextXAlignment.Left
+            btn.TextColor3 = TEXT
+            btn.Font = Enum.Font.Gotham
+            btn.TextSize = 12
+            bossSec(btn, 28)
+            Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 4)
+            btn.MouseButton1Click:Connect(function()
+                -- find a live one and teleport above it
+                for _, m in ipairs(listMobs()) do
+                    if m.Name == name and m:FindFirstChild("HumanoidRootPart") then
+                        local char, hrp = getChar()
+                        if hrp then
+                            hrp.CFrame = CFrame.new(
+                                m.HumanoidRootPart.Position + Vector3.new(0, T.HoverHeight, 0),
+                                m.HumanoidRootPart.Position)
+                            T.TargetOnly = name
+                            currentTarget = nil
+                            refreshMobList()
+                        end
+                        return
+                    end
+                end
+                Status.Text = "no live " .. name .. " found"
+            end)
+            table.insert(bossButtons, btn)
+        end
+    end
+    if found == 0 then
+        local none = Instance.new("TextLabel")
+        none.BackgroundTransparency = 1
+        none.Text = "  no bosses on this floor"
+        none.TextXAlignment = Enum.TextXAlignment.Left
+        none.TextColor3 = DIMTEXT
+        none.Font = Enum.Font.Gotham
+        none.TextSize = 12
+        bossSec(none, 20)
+        table.insert(bossButtons, none)
+    end
+end
+refreshBossList()
 
 local moveSec = newSection(main, "Movement")
 addSlider(moveSec, "Walk Speed", 16, 24, 16, function(v) T.WalkSpeed = v
@@ -721,6 +849,53 @@ addSlider(moveSec, "Jump Power", 50, 200, 50, function(v) T.JumpPower = v
     local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
     if hum then hum.UseJumpPower = true; hum.JumpPower = v end
 end)
+
+-- Drop Log tab
+local dropTab = newTab("Drop Log")
+local dropSec = newSection(dropTab, "Drops this session")
+local dropEntries = {}
+dropLogUI = function()
+    for _, c in ipairs(dropEntries) do c:Destroy() end
+    dropEntries = {}
+    local count = Instance.new("TextLabel")
+    count.BackgroundTransparency = 1
+    count.Text = "  total: " .. #dropLog .. " drops"
+    count.TextXAlignment = Enum.TextXAlignment.Left
+    count.TextColor3 = ACCENT
+    count.Font = Enum.Font.GothamBold
+    count.TextSize = 12
+    dropSec(count, 20)
+    table.insert(dropEntries, count)
+    for i, e in ipairs(dropLog) do
+        if i > 60 then break end
+        local l = Instance.new("TextLabel")
+        l.BackgroundTransparency = 1
+        l.Text = string.format("  %s  [%s]  %s", e.time, e.rarity, e.name)
+        l.TextXAlignment = Enum.TextXAlignment.Left
+        l.TextColor3 = DIMTEXT
+        l.Font = Enum.Font.Gotham
+        l.TextSize = 12
+        dropSec(l, 18)
+        table.insert(dropEntries, l)
+    end
+end
+do
+    local clear = Instance.new("TextButton")
+    clear.BackgroundColor3 = ITEM
+    clear.BorderSizePixel = 0
+    clear.Text = "  Clear log"
+    clear.TextXAlignment = Enum.TextXAlignment.Left
+    clear.TextColor3 = TEXT
+    clear.Font = Enum.Font.Gotham
+    clear.TextSize = 12
+    dropSec(clear, 26)
+    Instance.new("UICorner", clear).CornerRadius = UDim.new(0, 4)
+    clear.MouseButton1Click:Connect(function()
+        dropLog = {}
+        dropLogUI()
+    end)
+end
+dropLogUI()
 
 local settings = newTab("Settings")
 local setSec = newSection(settings, "Hotkeys")
@@ -734,7 +909,7 @@ local dbgSec = newSection(settings, "Debug")
 addToggle(dbgSec, "Remote Logger (prints to console)", false, function(v) T.RemoteLog = v end)
 
 ----------------------------------------------------------------
--- RGB LOOP (title + ON-toggle knobs cycle; background stays black)
+-- RGB LOOP
 ----------------------------------------------------------------
 RunService.Heartbeat:Connect(function()
     if T.RGBOn then
@@ -778,7 +953,7 @@ UserInput.InputBegan:Connect(function(input, processed)
     end
 end)
 
--- hover: every rendered frame (CFrame + zero velocity = smooth)
+-- hover
 RunService.Heartbeat:Connect(function()
     if not (masterOn and T.HoverFarm) then return end
     local ok, err = pcall(function()
@@ -795,7 +970,18 @@ RunService.Heartbeat:Connect(function()
     if not ok then Status.Text = "hover err: " .. tostring(err):sub(1, 60) end
 end)
 
--- attacks + pickup + self-arm
+-- auto-refresh mob + boss lists periodically (mobs stream in after load)
+task.spawn(function()
+    while Screen.Parent do
+        task.wait(15)
+        if Screen.Parent then
+            pcall(refreshMobList)
+            pcall(refreshBossList)
+        end
+    end
+end)
+
+-- attacks: hits ALL mobs in range, not just the nearest one
 task.spawn(function()
     while Screen.Parent do
         local ok, err = pcall(function()
@@ -808,36 +994,36 @@ task.spawn(function()
                         hum.UseJumpPower = true
                         hum.JumpPower = T.JumpPower
                     end
-                    local target = pickTarget(hrp)
-                    if target then
-                        if T.KillAura then
-                            if not lastCombatPayload then
-                                trySelfArm()
-                            end
-                            if target.dist <= T.AttackRange then
-                                if swingRemote(target) then
+                    if T.KillAura then
+                        if not lastCombatPayload then trySelfArm() end
+                        local mobs = findMobs(hrp.Position)
+                        local hitCount = 0
+                        for _, m in ipairs(mobs) do
+                            if m.dist <= T.AttackRange then
+                                if swingRemote(m) then
+                                    hitCount = hitCount + 1
                                     for i = 2, T.HitsPerSwing do
-                                        swingRemote(target)
+                                        swingRemote(m)
                                     end
                                 else
-                                    swing(target)
+                                    swing(m)
+                                    hitCount = hitCount + 1
                                 end
-                                Status.Text = string.format("attacking %s (%d hp) [remote:%s x%d]",
-                                    target.model.Name, mobHealth(target.model),
-                                    lastCombatPayload and "armed" or "arming...", T.HitsPerSwing)
-                            else
-                                Status.Text = string.format("tracking %s (%.0fst) - out of range",
-                                    target.model.Name, target.dist)
                             end
-                        else
-                            Status.Text = string.format("tracking %s (%d hp) - aura off",
-                                target.model.Name, mobHealth(target.model))
                         end
-                    elseif T.AutoPickup then
-                        pickupDrops()
-                        Status.Text = "no mobs - picking up drops"
+                        if hitCount > 0 then
+                            Status.Text = string.format("attacking %d mob(s) [remote:%s x%d]",
+                                hitCount, lastCombatPayload and "armed" or "arming...", T.HitsPerSwing)
+                        else
+                            local t = mobs[1]
+                            Status.Text = t and string.format("nearest %s at %.0fst (out of range)",
+                                t.model.Name, t.dist) or "no mobs" ..
+                                (T.TargetOnly ~= "" and (" matching '" .. T.TargetOnly .. "'") or "")
+                        end
                     else
-                        Status.Text = "no mobs" .. (T.TargetOnly ~= "" and (" matching '" .. T.TargetOnly .. "'") or "")
+                        local t = pickTarget(hrp)
+                        Status.Text = t and string.format("tracking %s (%d hp) - aura off",
+                            t.model.Name, mobHealth(t.model)) or "no mobs in range"
                     end
                 end
             else
@@ -852,4 +1038,4 @@ task.spawn(function()
     end
 end)
 
-print("[MajesticModz SB2 Hub] v9 loaded. Console MUST say v9.")
+print("[MajesticModz SB2 Hub] v10 loaded. Console MUST say v10.")
