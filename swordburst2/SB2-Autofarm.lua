@@ -26,6 +26,8 @@ local T = {
 
 -- forward-declared so UI callbacks (built before the function body below) can call it
 local installRemoteHook
+-- captured from your real manual swing: {token=..., data=...}; nil until you swing once
+local lastCombatPayload
 
 ----------------------------------------------------------------
 -- MOB LOGIC
@@ -72,6 +74,16 @@ local function findMobs(rootPos)
     end
     table.sort(mobs, function(a, b) return a.dist < b.dist end)
     return mobs
+end
+
+-- fire the game's own attack remote using your captured manual-swing payload
+local function swingRemote(target)
+    local ev = game:GetService("ReplicatedStorage"):FindFirstChild("Event")
+    if not ev or not lastCombatPayload then return false end
+    local payload = table.clone(lastCombatPayload.data)
+    payload[2] = target.model -- swap in the mob we want dead
+    ev:FireServer("Combat", lastCombatPayload.token, payload, nil)
+    return true
 end
 
 local function swing(target)
@@ -553,6 +565,17 @@ installRemoteHook = function()
             return string.format("V3(%.1f,%.1f,%.1f)", v.X, v.Y, v.Z)
         elseif ty == "CFrame" then
             return "CF(" .. ser(v.Position, depth + 1) .. ")"
+        elseif ty == "string" then
+            -- show binary strings as hex so nothing prints as ?? marks
+            local clean = true
+            for i = 1, #v do
+                local b = v:byte(i)
+                if b < 32 or b > 126 then clean = false break end
+            end
+            if clean then return '"' .. v .. '"' end
+            local hex = {}
+            for i = 1, #v do hex[#hex+1] = string.format("%02X", v:byte(i)) end
+            return "HEX(" .. table.concat(hex, " ") .. ")"
         else
             return tostring(v)
         end
@@ -567,6 +590,12 @@ installRemoteHook = function()
                     local args = table.pack(...)
                     -- skip background noise (SpawnableTriggers polls every 5s)
                     if not (typeof(args[1]) == "string" and args[1] == "SpawnableTriggers") then
+                        -- capture real Combat swings so the aura can replay them
+                        if self.Name == "Event" and args[1] == "Combat"
+                            and typeof(args[2]) == "table" and typeof(args[3]) == "table" then
+                            lastCombatPayload = {token = args[2], data = args[3]}
+                            print("[SB2] combat payload captured - remote attack armed")
+                        end
                         local parts = {}
                         for i = 1, args.n do
                             parts[i] = ser(args[i])
@@ -653,9 +682,13 @@ task.spawn(function()
                         -- recompute after reposition so we attack in the same tick we arrive
                         local liveDist = (m.hrp.Position - hrp.Position).Magnitude
                         if T.KillAura and liveDist <= T.AttackRange then
-                            swing(m)
+                            -- remote-based attack (needs one manual swing to capture payload),
+                            -- falls back to synthetic clicks until then
+                            if not swingRemote(m) then swing(m) end
                         end
-                        Status.Text = string.format("mobs:%d  near:%s(%.0fst) %s", #mobs, m.model.Name, liveDist, T.KillAura and "attacking" or "in range (aura off)")
+                        Status.Text = string.format("mobs:%d  near:%s(%.0fst) %s [%s]", #mobs, m.model.Name, liveDist,
+                            T.KillAura and "attacking" or "in range (aura off)",
+                            lastCombatPayload and "remote" or "clicks - swing once by hand to arm")
                     elseif T.AutoPickup then
                         pickupDrops(hrp.Position)
                         Status.Text = "no mobs - picking up drops"
@@ -678,4 +711,4 @@ task.spawn(function()
     end
 end)
 
-print("[SB2 Autofarm] v6 loaded - deep remote logger. Console MUST say v6 or you are on a stale build.")
+print("[SB2 Autofarm] v7 loaded - remote-based attack. Console MUST say v7.")
