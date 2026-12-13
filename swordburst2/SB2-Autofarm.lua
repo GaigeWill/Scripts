@@ -666,7 +666,6 @@ installRemoteHook = function()
         end
     end)
     end)
-    end)
 end
 pcall(installRemoteHook)
 print("[v11] remote hook ok")
