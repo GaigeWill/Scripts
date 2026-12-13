@@ -1,4 +1,4 @@
--- Swordburst 2 Autofarm - v8 (Linoria-style UI, remote attacks, smooth hover)
+-- MajesticModz'z SB2 Hub - v9
 -- Repo: https://github.com/GaigeWill/Scripts
 
 local Players = game:GetService("Players")
@@ -15,24 +15,27 @@ local LocalPlayer = Players.LocalPlayer
 local T = {
     KillAura = false,
     AttackRange = 14,
-    AttackRate = 0.05,   -- seconds between remote hits
+    AttackRate = 0.1,
+    HitsPerSwing = 3,    -- remote hits fired per attack tick (the melt)
     AutoPickup = false,
-    TargetOnly = "",     -- exact mob name from the Mob Selector (blank = all)
-    HoverFarm = true,
+    TargetOnly = "",
+    HoverFarm = false,   -- OFF by default: you toggle it yourself
     HoverHeight = 9,
     WalkSpeed = 16,
     JumpPower = 50,
     ToggleKey = Enum.KeyCode.F,
     RemoteLog = false,
+    RGBOn = true,
+    RGBSpeed = 1.5,      -- hue cycles faster with higher values
 }
 
-local masterOn = true -- F pauses everything; feature toggles work on their own
-
+local masterOn = true
 local installRemoteHook
-local lastCombatPayload -- captured from a real manual swing
+local lastCombatPayload
+local rgbKnobs = {} -- toggle knobs that glow RGB while ON: {knob, getState}
 
 ----------------------------------------------------------------
--- MOB LOGIC (SB2 custom entities: Model -> Entity -> Health/MobId, no Humanoid)
+-- MOB LOGIC (SB2 custom entities: Model -> Entity -> Health/MobId)
 ----------------------------------------------------------------
 local function getChar()
     local c = LocalPlayer.Character
@@ -70,7 +73,6 @@ local function findMobs(rootPos)
     return mobs
 end
 
--- sticky target: keep killing the same mob instead of flip-flopping between two
 local currentTarget = nil
 local function pickTarget(hrp)
     if currentTarget then
@@ -91,7 +93,6 @@ end
 ----------------------------------------------------------------
 -- ATTACKS
 ----------------------------------------------------------------
--- fire the game's own attack remote using your captured manual-swing payload
 local function swingRemote(target)
     local ev = ReplicatedStorage:FindFirstChild("Event")
     if not ev or not lastCombatPayload then return false end
@@ -101,7 +102,6 @@ local function swingRemote(target)
     return true
 end
 
--- click fallback (only used until you swing once by hand to arm the remote)
 local function swing(target)
     local char, hrp = getChar()
     if not hrp then return end
@@ -118,6 +118,22 @@ local function swing(target)
     end
 end
 
+-- activate the equipped weapon so the GAME fires its own attack remote once,
+-- which our hook captures - that arms the kill aura without a manual swing
+local lastArmAttempt = 0
+local function trySelfArm()
+    if lastCombatPayload then return true end
+    local now = os.clock()
+    if now - lastArmAttempt < 0.75 then return false end
+    lastArmAttempt = now
+    local char = LocalPlayer.Character
+    local tool = char and char:FindFirstChildOfClass("Tool")
+    if tool then
+        pcall(function() tool:Activate() end)
+    end
+    return lastCombatPayload ~= nil
+end
+
 local function pickupDrops()
     local char, hrp = getChar()
     if not hrp then return end
@@ -132,12 +148,12 @@ local function pickupDrops()
 end
 
 ----------------------------------------------------------------
--- LINORIA-STYLE UI LIBRARY (inline)
+-- UI LIBRARY (Linoria-style, black + RGB accents)
 ----------------------------------------------------------------
-local ACCENT   = Color3.fromRGB(126, 72, 224)
 local BACK     = Color3.fromRGB(22, 22, 22)
 local SECTION  = Color3.fromRGB(28, 28, 28)
 local ITEM     = Color3.fromRGB(35, 35, 35)
+local ACCENT   = Color3.fromRGB(126, 72, 224) -- static purple for headers/sliders
 local TEXT     = Color3.fromRGB(235, 235, 235)
 local DIMTEXT  = Color3.fromRGB(160, 160, 160)
 
@@ -155,10 +171,9 @@ Screen.Name = "SB2_Autofarm"
 Screen.Parent = guiParent
 Screen.ResetOnSpawn = false
 
--- topbar ------------------------------------------------------
 local Main = Instance.new("Frame")
-Main.Size = UDim2.fromOffset(520, 340)
-Main.Position = UDim2.fromOffset(40, 120)
+Main.Size = UDim2.fromOffset(520, 420)
+Main.Position = UDim2.fromOffset(40, 100)
 Main.BackgroundColor3 = BACK
 Main.BorderSizePixel = 0
 Main.Active = true
@@ -173,11 +188,12 @@ TopBar.BorderSizePixel = 0
 TopBar.Parent = Main
 Instance.new("UICorner", TopBar).CornerRadius = UDim.new(0, 6)
 
+-- RGB title (color driven by the heartbeat loop below)
 local Title = Instance.new("TextLabel")
 Title.BackgroundTransparency = 1
 Title.Position = UDim2.fromOffset(12, 0)
-Title.Size = UDim2.new(0, 300, 1, 0)
-Title.Text = "swordburst 2 <font color='#7e48e0'>autofarm</font>"
+Title.Size = UDim2.new(0, 320, 1, 0)
+Title.Text = "MajesticModz'z SB2 Hub"
 Title.RichText = true
 Title.TextXAlignment = Enum.TextXAlignment.Left
 Title.TextColor3 = TEXT
@@ -205,21 +221,20 @@ CloseBtn.MouseButton1Click:Connect(function() Screen:Destroy() end)
 
 MinBtn.MouseButton1Click:Connect(function()
     minState = not minState
-    Main.Size = minState and UDim2.fromOffset(520, 34) or UDim2.fromOffset(520, 340)
+    Main.Size = minState and UDim2.fromOffset(520, 34) or UDim2.fromOffset(520, 420)
 end)
 
--- sidebar + content --------------------------------------------
 local Sidebar = Instance.new("Frame")
 Sidebar.Position = UDim2.fromOffset(0, 34)
-Sidebar.Size = UDim2.new(0, 120, 1, -34)
+Sidebar.Size = UDim2.new(0, 100, 1, -34)
 Sidebar.BackgroundColor3 = Color3.fromRGB(18, 18, 18)
 Sidebar.BorderSizePixel = 0
 Sidebar.Parent = Main
 Instance.new("UICorner", Sidebar).CornerRadius = UDim.new(0, 6)
 
 local Content = Instance.new("Frame")
-Content.Position = UDim2.fromOffset(126, 42)
-Content.Size = UDim2.new(1, -138, 1, -52)
+Content.Position = UDim2.fromOffset(106, 42)
+Content.Size = UDim2.new(1, -118, 1, -52)
 Content.BackgroundTransparency = 1
 Content.Parent = Main
 
@@ -229,7 +244,6 @@ sideList.Parent = Sidebar
 
 local tabButtons, tabPages = {}, {}
 
--- drag ---------------------------------------------------------
 do
     local dragging, dragStart, startPos
     TopBar.InputBegan:Connect(function(input)
@@ -250,7 +264,6 @@ do
     end)
 end
 
--- builder helpers ----------------------------------------------
 local function newTab(name)
     local btn = Instance.new("TextButton")
     btn.Size = UDim2.new(1, -12, 0, 28)
@@ -363,10 +376,13 @@ local function addToggle(sec, text, default, callback)
     local function render()
         TweenService:Create(knob, TweenInfo.new(0.15), {
             Position = state and UDim2.new(1, -14, 0, 2) or UDim2.fromOffset(2, 2),
-            BackgroundColor3 = state and ACCENT or DIMTEXT,
         }):Play()
+        if not state then
+            knob.BackgroundColor3 = DIMTEXT -- off: static grey; on: RGB loop takes over
+        end
     end
     render()
+    table.insert(rgbKnobs, {knob = knob, getState = function() return state end})
 
     row.MouseButton1Click:Connect(function()
         state = not state
@@ -479,8 +495,7 @@ end
 -- MOB SELECTOR DATA
 ----------------------------------------------------------------
 local function collectMobInfo()
-    local info = {}   -- [name] = {difficulty, drops}
-    local order = {}  -- keep first-seen order
+    local info, order = {}, {}
     local mobsFolder = workspace:FindFirstChild("Mobs")
     if not mobsFolder then return info, order end
     for _, m in ipairs(mobsFolder:GetChildren()) do
@@ -497,7 +512,7 @@ local function collectMobInfo()
             if drops then
                 rec.drops = rec.drops or {}
                 for _, d in ipairs(drops:GetChildren()) do
-                    if d:IsA("StringValue") or d:IsA("String") then
+                    if d:IsA("StringValue") then
                         table.insert(rec.drops, d.Value ~= "" and d.Value or d.Name)
                     else
                         table.insert(rec.drops, d.Name)
@@ -510,7 +525,7 @@ local function collectMobInfo()
 end
 
 ----------------------------------------------------------------
--- REMOTE LOGGER (forward-declared above, assigned here)
+-- REMOTE LOGGER + COMBAT CAPTURE (installed at startup, dormant)
 ----------------------------------------------------------------
 local remoteHooked = false
 installRemoteHook = function()
@@ -558,7 +573,6 @@ installRemoteHook = function()
                     if self.Name == "Event" and args[1] == "Combat"
                         and typeof(args[2]) == "table" and typeof(args[3]) == "table" then
                         lastCombatPayload = {token = args[2], data = args[3]}
-                        print("[SB2] combat payload captured - remote attack armed")
                     end
                     if T.RemoteLog then
                         local parts = {}
@@ -572,14 +586,14 @@ installRemoteHook = function()
             return old(self, ...)
         end))
     end)
-    print("[SB2] remote logger hook installed")
 end
+installRemoteHook() -- always on at startup: arms kill aura via trySelfArm + captures manual swings
 
 -- status readout
 local Status = Instance.new("TextLabel")
 Status.AnchorPoint = Vector2.new(1, 0)
 Status.Position = UDim2.new(1, -8, 0, 40)
-Status.Size = UDim2.fromOffset(380, 20)
+Status.Size = UDim2.fromOffset(420, 20)
 Status.BackgroundTransparency = 1
 Status.Text = "idle"
 Status.TextXAlignment = Enum.TextXAlignment.Right
@@ -592,10 +606,10 @@ Status.Parent = Screen
 local Watermark = Instance.new("TextLabel")
 Watermark.AnchorPoint = Vector2.new(1, 1)
 Watermark.Position = UDim2.new(1, -8, 1, -8)
-Watermark.Size = UDim2.fromOffset(180, 24)
+Watermark.Size = UDim2.fromOffset(220, 24)
 Watermark.BackgroundColor3 = BACK
 Watermark.BackgroundTransparency = 0.2
-Watermark.Text = "  sb2 autofarm <font color='#7e48e0'>| ON</font>"
+Watermark.Text = "  MajesticModz'z SB2 Hub <font color='#7e48e0'>| ON</font>"
 Watermark.RichText = true
 Watermark.TextXAlignment = Enum.TextXAlignment.Left
 Watermark.TextColor3 = DIMTEXT
@@ -605,18 +619,19 @@ Watermark.Parent = Screen
 Instance.new("UICorner", Watermark).CornerRadius = UDim.new(0, 4)
 
 ----------------------------------------------------------------
--- BUILD THE HUB
+-- BUILD THE HUB (single Main page + Settings)
 ----------------------------------------------------------------
-local combat = newTab("Combat")
-local farmSec = newSection(combat, "Kill Aura")
+local main = newTab("Main")
+
+local farmSec = newSection(main, "Kill Aura")
 addToggle(farmSec, "Kill Aura", false, function(v) T.KillAura = v; currentTarget = nil end)
-addToggle(farmSec, "Hover Farm (float above mobs)", true, function(v) T.HoverFarm = v end)
+addToggle(farmSec, "Hover Farm (float above mobs)", false, function(v) T.HoverFarm = v end)
 addSlider(farmSec, "Hover Height", 5, 20, 9, function(v) T.HoverHeight = v end)
 addSlider(farmSec, "Attack Range", 5, 30, 14, function(v) T.AttackRange = v end)
-addSlider(farmSec, "Attack Rate (s between hits)", 0.03, 0.5, 0.05, function(v) T.AttackRate = v end)
+addSlider(farmSec, "Attack Rate (s)", 0.03, 0.5, 0.1, function(v) T.AttackRate = v end)
+addSlider(farmSec, "Hits Per Swing", 1, 10, 3, function(v) T.HitsPerSwing = v end)
 
-local lootTab = newTab("Mobs")
-local lootSec = newSection(lootTab, "Mob Selector (this server)")
+local lootSec = newSection(main, "Mob Selector (this server)")
 local mobButtons = {}
 local function refreshMobList()
     for _, b in ipairs(mobButtons) do b:Destroy() end
@@ -669,8 +684,7 @@ local function refreshMobList()
     if #order == 0 then
         local none = Instance.new("TextLabel")
         none.BackgroundTransparency = 1
-        none.Size = UDim2.new(1, 0, 0, 20)
-        none.Text = "  no mobs found on this server - hit Refresh"
+        none.Text = "  no mobs found - hit Refresh"
         none.TextXAlignment = Enum.TextXAlignment.Left
         none.TextColor3 = DIMTEXT
         none.Font = Enum.Font.Gotham
@@ -695,11 +709,10 @@ do
 end
 refreshMobList()
 
-local lootDropsSec = newSection(lootTab, "Drops")
-addToggle(lootDropsSec, "Auto Pickup Drops", false, function(v) T.AutoPickup = v end)
+local dropSec = newSection(main, "Drops")
+addToggle(dropSec, "Auto Pickup Drops", false, function(v) T.AutoPickup = v end)
 
-local misc = newTab("Movement")
-local moveSec = newSection(misc, "Character")
+local moveSec = newSection(main, "Movement")
 addSlider(moveSec, "Walk Speed", 16, 24, 16, function(v) T.WalkSpeed = v
     local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
     if hum then hum.WalkSpeed = v end
@@ -713,10 +726,36 @@ local settings = newTab("Settings")
 local setSec = newSection(settings, "Hotkeys")
 addKeybind(setSec, "Pause All (master toggle)", T.ToggleKey, function(key) end)
 
+local themeSec = newSection(settings, "Theme")
+addToggle(themeSec, "RGB Animations", true, function(v) T.RGBOn = v end)
+addSlider(themeSec, "RGB Speed", 0.2, 5, 1.5, function(v) T.RGBSpeed = v end)
+
 local dbgSec = newSection(settings, "Debug")
-addToggle(dbgSec, "Remote Logger (prints to console)", false, function(v)
-    T.RemoteLog = v
-    if v then installRemoteHook() end
+addToggle(dbgSec, "Remote Logger (prints to console)", false, function(v) T.RemoteLog = v end)
+
+----------------------------------------------------------------
+-- RGB LOOP (title + ON-toggle knobs cycle; background stays black)
+----------------------------------------------------------------
+RunService.Heartbeat:Connect(function()
+    if T.RGBOn then
+        local hue = (tick() * T.RGBSpeed * 0.2) % 1
+        local c = Color3.fromHSV(hue, 0.75, 1)
+        local hex = string.format("#%02X%02X%02X",
+            math.floor(c.R * 255 + 0.5), math.floor(c.G * 255 + 0.5), math.floor(c.B * 255 + 0.5))
+        Title.Text = "<font color='" .. hex .. "'>MajesticModz'z SB2 Hub</font>"
+        for _, entry in ipairs(rgbKnobs) do
+            if entry.getState() then
+                entry.knob.BackgroundColor3 = c
+            end
+        end
+    else
+        Title.Text = "MajesticModz'z SB2 Hub"
+        for _, entry in ipairs(rgbKnobs) do
+            if entry.getState() then
+                entry.knob.BackgroundColor3 = ACCENT
+            end
+        end
+    end
 end)
 
 ----------------------------------------------------------------
@@ -734,12 +773,12 @@ UserInput.InputBegan:Connect(function(input, processed)
     if input.KeyCode == T.ToggleKey then
         masterOn = not masterOn
         Watermark.Text = masterOn
-            and "  sb2 autofarm <font color='#7e48e0'>| ON</font>"
-            or  "  sb2 autofarm <font color='#7e48e0'>| PAUSED</font>"
+            and "  MajesticModz'z SB2 Hub <font color='#7e48e0'>| ON</font>"
+            or  "  MajesticModz'z SB2 Hub <font color='#7e48e0'>| PAUSED</font>"
     end
 end)
 
--- hover: every rendered frame, smooth (CFrame + zero velocity = no shake)
+-- hover: every rendered frame (CFrame + zero velocity = smooth)
 RunService.Heartbeat:Connect(function()
     if not (masterOn and T.HoverFarm) then return end
     local ok, err = pcall(function()
@@ -756,7 +795,7 @@ RunService.Heartbeat:Connect(function()
     if not ok then Status.Text = "hover err: " .. tostring(err):sub(1, 60) end
 end)
 
--- attacks + pickup: fast independent loop
+-- attacks + pickup + self-arm
 task.spawn(function()
     while Screen.Parent do
         local ok, err = pcall(function()
@@ -771,15 +810,28 @@ task.spawn(function()
                     end
                     local target = pickTarget(hrp)
                     if target then
-                        if T.KillAura and target.dist <= T.AttackRange then
-                            if not swingRemote(target) then swing(target) end
-                            Status.Text = string.format("%s: %s (%d hp) [remote:%s]",
-                                T.KillAura and "attacking" or "tracking",
-                                target.model.Name, mobHealth(target.model),
-                                lastCombatPayload and "armed" or "no - swing by hand once")
+                        if T.KillAura then
+                            if not lastCombatPayload then
+                                trySelfArm()
+                            end
+                            if target.dist <= T.AttackRange then
+                                if swingRemote(target) then
+                                    for i = 2, T.HitsPerSwing do
+                                        swingRemote(target)
+                                    end
+                                else
+                                    swing(target)
+                                end
+                                Status.Text = string.format("attacking %s (%d hp) [remote:%s x%d]",
+                                    target.model.Name, mobHealth(target.model),
+                                    lastCombatPayload and "armed" or "arming...", T.HitsPerSwing)
+                            else
+                                Status.Text = string.format("tracking %s (%.0fst) - out of range",
+                                    target.model.Name, target.dist)
+                            end
                         else
-                            Status.Text = string.format("tracking %s (%.0fst) - aura %s",
-                                target.model.Name, target.dist, T.KillAura and "on" or "off")
+                            Status.Text = string.format("tracking %s (%d hp) - aura off",
+                                target.model.Name, mobHealth(target.model))
                         end
                     elseif T.AutoPickup then
                         pickupDrops()
@@ -800,4 +852,4 @@ task.spawn(function()
     end
 end)
 
-print("[SB2 Autofarm] v8 loaded - smooth hover, fast attacks, mob selector. Console MUST say v8.")
+print("[MajesticModz SB2 Hub] v9 loaded. Console MUST say v9.")
