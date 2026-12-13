@@ -1,8 +1,8 @@
--- MajesticModz'z SB2 Hub - v48 (Linoria UI)
+-- MajesticModz'z SB2 Hub - v49 (Linoria UI)
 -- Repo: https://github.com/GaigeWill/Scripts
 -- UI: LinoriaLib by violin-suzutsuki/mstudio45 (https://github.com/mstudio45/LinoriaLib)
 
-print("[MajesticModz SB2 Hub] v48 (Linoria UI) starting...")
+print("[MajesticModz SB2 Hub] v49 (Linoria UI) starting...")
 
 local Players = game:GetService("Players")
 local UserInput = game:GetService("UserInputService")
@@ -45,6 +45,7 @@ local T = {
     QuietLog = true,    -- hide mob walk/combat spam in the remote log
     AntiAfk = true,
     Blackout = false,   -- Between blackout wave: stand in the light orb
+    Blink = false,      -- Between: teleport-orbit to defeat homing projectiles
     RGBOn = true,
     RGBSpeed = 1.5,
 }
@@ -647,7 +648,7 @@ installRemoteHook = function()
     end)
 end
 pcall(installRemoteHook)
-print("[v48] remote hook ok")
+print("[v49] remote hook ok")
 
 ----------------------------------------------------------------
 -- AUTO DISMANTLER (remote format from public SB2 scripts:
@@ -801,7 +802,7 @@ auraGroup:AddToggle("AutoTravel", {
 })
 auraGroup:AddSlider("HoverHeight", {
     Text = "Hover Height (neg = underfloor)",
-    Default = 17, Min = -20, Max = 20, Rounding = 0, Suffix = " studs",
+    Default = 17, Min = -40, Max = 20, Rounding = 0, Suffix = " studs",
     Callback = function(v) T.HoverHeight = v end,
 })
 auraGroup:AddSlider("AttackRange", {
@@ -1565,6 +1566,15 @@ betweenGroup:AddToggle("BlackoutHelper", {
         print("[Between] blackout helper " .. (v and "ON" or "off"))
     end,
 })
+betweenGroup:AddToggle("BlinkDodge", {
+    Text = "Blink Dodge (homing projectiles)",
+    Default = false,
+    Callback = function(v)
+        T.Blink = v
+        print("[Between] blink dodge " .. (v and "ON" or "off"))
+    end,
+})
+betweenGroup:AddLabel("BLINK DODGE: every third of a second you teleport to a new random spot on a ring around the current target (at your current hover height). Vaelith's homing rift orbs only live 1.5s - they chase where you WERE and die empty. Run it against bosses that shoot heat-seekers; the aura's 30-stud range still reaches from the ring. Stacks with underfloor.", true)
 betweenGroup:AddLabel("BLACKOUT WAVE: souls only count when both you AND the mob are in the light when it dies. The helper parks you dead-center in the orb; Kill Aura kills the mobs that reach the light - that's the whole recipe. Leave it on for the run - it only takes over when an orb exists.", true)
 
 ----------------------------------------------------------------
@@ -2441,11 +2451,12 @@ UserInput.InputBegan:Connect(function(input, processed)
     end
 end)
 
--- hover (+ auto travel: warps toward the selected target when no matching
--- mob is loaded nearby, until it streams in and hovering takes over)
+-- hover (+ auto travel + blink dodge)
 local nextAutoTravel = 0
+local nextBlink = 0
+local blinkPos = nil
 RunService.Heartbeat:Connect(function()
-    if not (masterOn and (T.HoverFarm or T.BossCycle or T.Blackout)) then return end
+    if not (masterOn and (T.HoverFarm or T.BossCycle or T.Blackout or T.Blink)) then return end
     local ok, err = pcall(function()
         local char, hrp = getChar()
         if not hrp then return end
@@ -2453,6 +2464,26 @@ RunService.Heartbeat:Connect(function()
             hrp.CFrame = CFrame.new(blackoutOrb.Position + Vector3.new(0, 2, 0))
             hrp.AssemblyLinearVelocity = Vector3.zero
             return
+        end
+        if T.Blink then
+            if os.clock() > nextBlink then
+                nextBlink = os.clock() + 0.35
+                local anchor
+                if T.BossCycle and bossCycleTarget and isMob(bossCycleTarget.model) and bossCycleTarget.hrp then
+                    anchor = bossCycleTarget.hrp.Position
+                else
+                    anchor = hrp.Position
+                end
+                local ang = math.random() * math.pi * 2
+                local radius = 22 + math.random() * 6
+                blinkPos = anchor + Vector3.new(
+                    math.cos(ang) * radius, T.HoverHeight, math.sin(ang) * radius)
+            end
+            if blinkPos then
+                hrp.CFrame = CFrame.new(blinkPos)
+                hrp.AssemblyLinearVelocity = Vector3.zero
+                return
+            end
         end
         local target
         if T.BossCycle and bossCycleTarget and isMob(bossCycleTarget.model) then
@@ -2581,4 +2612,4 @@ task.spawn(function()
     end
 end)
 
-print("[MajesticModz SB2 Hub] v48 (Linoria UI) loaded OK - blackout souls = kill-in-light.")
+print("[MajesticModz SB2 Hub] v49 (Linoria UI) loaded OK - blink dodge + deeper underfloor.")
