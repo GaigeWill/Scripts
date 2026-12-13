@@ -1,8 +1,8 @@
--- MajesticModz'z SB2 Hub - v23 (Linoria UI)
+-- MajesticModz'z SB2 Hub - v24 (Linoria UI)
 -- Repo: https://github.com/GaigeWill/Scripts
 -- UI: LinoriaLib by violin-suzutsuki/mstudio45 (https://github.com/mstudio45/LinoriaLib)
 
-print("[MajesticModz SB2 Hub] v23 (Linoria UI) starting...")
+print("[MajesticModz SB2 Hub] v24 (Linoria UI) starting...")
 
 local Players = game:GetService("Players")
 local UserInput = game:GetService("UserInputService")
@@ -480,7 +480,7 @@ installRemoteHook = function()
     end)
 end
 pcall(installRemoteHook)
-print("[v23] remote hook ok")
+print("[v24] remote hook ok")
 
 ----------------------------------------------------------------
 -- AUTO DISMANTLER (remote format from public SB2 scripts:
@@ -737,7 +737,7 @@ dismantleGroup:AddToggle("AutoDismantle", {
         if v then ensureDismantleWatcher() end
     end,
 })
-dismantleGroup:AddButton("DismantleAllNow", {
+dismantleGroup:AddButton({
     Text = "Dismantle All Now",
     Func = dismantleAllNow,
 })
@@ -890,7 +890,7 @@ floorGroup:AddInput("PlaceIdInput", {
         if id then travelToFloor(id) end
     end,
 })
-floorGroup:AddButton("GoToSpawn", {
+floorGroup:AddButton({
     Text = "Go to Spawn",
     Func = function()
         local ev = ReplicatedStorage:FindFirstChild("Event")
@@ -963,7 +963,7 @@ dropLogUI = function()
         end)
     end
 end
-dropGroup:AddButton("ClearDropLog", {
+dropGroup:AddButton({
     Text = "Clear log",
     Func = function()
         dropLog = {}
@@ -1336,4 +1336,4 @@ task.spawn(function()
     end
 end)
 
-print("[MajesticModz SB2 Hub] v23 (Linoria UI) loaded OK - keypicker fix, all tabs build.")
+print("[MajesticModz SB2 Hub] v24 (Linoria UI) loaded OK - button API fix, all tabs build.")
