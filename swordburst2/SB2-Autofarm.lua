@@ -1,8 +1,8 @@
--- MajesticModz'z SB2 Hub - v27 (Linoria UI)
+-- MajesticModz'z SB2 Hub - v28 (Linoria UI)
 -- Repo: https://github.com/GaigeWill/Scripts
 -- UI: LinoriaLib by violin-suzutsuki/mstudio45 (https://github.com/mstudio45/LinoriaLib)
 
-print("[MajesticModz SB2 Hub] v27 (Linoria UI) starting...")
+print("[MajesticModz SB2 Hub] v28 (Linoria UI) starting...")
 
 local Players = game:GetService("Players")
 local UserInput = game:GetService("UserInputService")
@@ -122,7 +122,7 @@ local WIKI_MOBS = {
     [2659143505] = { -- Transylvania
         regulars = {"Minion","Shady Villager","Winged Minion","Grunt","Guard Hound","Clay Giant","Wendigo","Undead Servant","Iron Chest","Gold Chest"},
         minis = {"Baal, The Tormentor"},
-        bosses = {"Grim the Overseer"},
+        bosses = {"Grim, The Overseer"},
     },
     [5287433115] = { -- Hypersiddia
         regulars = {"Reaper","Elite Reaper","Sentry","Watcher","Soul Eater","Command Falcon","Armageddon Eagle","Shadow Figure","Meta Figure","???????","Rogue Android","DJ Reaper","Wa, the Curious","Diamond Chest","Neon Chest"},
@@ -133,6 +133,61 @@ local WIKI_MOBS = {
         regulars = {"Crystal Lizard","Radio Slug","Newborn Abomination","Bat","Scav","Elite Scav","Failed Experiment","Blue Failed Experiment","Orange Failed Experiment","Ancient Chest","Ancient Wood Chest"},
         minis = {"Radioactive Experiment","Warlord","Limor the Devourer","C-618 Uriotol, The Forgotten Hunter"},
         bosses = {"Suspended Unborn"},
+    },
+}
+
+-- static teleport positions for bosses/minis (community coords from the public
+-- Bluu SB2 script, cross-checked against floor place IDs). Cache positions
+-- from your own exploration always win over these.
+local WIKI_POS = {
+    [542351431] = { -- Virhst Woodlands
+        ["Rahjin the Thief King"] = Vector3.new(-2942.51099, -125.638321, 336.995087),
+        ["Dire Wolf"] = Vector3.new(139.343933, 225.040985, -132.926147),
+    },
+    [548231754] = { -- Redveil Grove
+        ["Borik the BeeKeeper"] = Vector3.new(-2452.30371, 411.394135, -8925.62598),
+        ["Redthorn Tortoise"] = Vector3.new(-2181.09204, 466.482727, -8955.31055),
+    },
+    [555980327] = { -- Avalanche Expanse
+        ["Ra'thae the Ice King"] = Vector3.new(448.331146, 4279.3374, -385.050385),
+        ["Alpha Icewhal"] = Vector3.new(-381.196564, 4184.99902, -327.238312),
+    },
+    [572487908] = { -- Hidden Wilds
+        ["Irath the Lion"] = Vector3.new(-2318.12964, 2280.41992, -514.067749),
+        ["Rotling"] = Vector3.new(-1361.35596, 5173.21387, -390.738007),
+    },
+    [580239979] = { -- Desolate Dunes
+        ["Sa'jun the Centurian Chieftain"] = Vector3.new(2189.17822, 1308.125, -121.071182),
+        ["Fire Scorpion"] = Vector3.new(2188.29614, 1255.37036, -407.864594),
+    },
+    [582198062] = { -- Entoloma Gloomlands
+        ["Smashroom the Mushroom Behemoth"] = Vector3.new(3347.78955, 800.043884, -804.310425),
+        ["Frogazoid"] = Vector3.new(3336.35645, 747.824036, -614.307983),
+    },
+    [548878321] = { -- Blooming Plateau
+        ["Formaug the Jungle Giant"] = Vector3.new(1848.35413, 4110.43945, 7723.38623),
+        ["Hippogriff"] = Vector3.new(-811.7854, 3179.59814, -949.255676),
+    },
+    [573267292] = { -- Va' Rok
+        ["Mortis the Flaming Sear"] = Vector3.new(12241.4648, 461.776215, -3655.09009),
+        ["Gargoyle Reaper"] = Vector3.new(-255.197311, 3077.04272, -4604.19238),
+        ["Polyserpant"] = Vector3.new(1973.94238, 2986.00952, -4486.8125),
+    },
+    [2659143505] = { -- Transylvania
+        ["Grim, The Overseer"] = Vector3.new(45.494194, 1003.77246, 25432.9902),
+        ["Baal, The Tormentor"] = Vector3.new(-894.185791, 467.646698, 6505.85254),
+    },
+    [5287433115] = { -- Hypersiddia
+        ["Saurus, the All-Seeing"] = Vector3.new(4916.49414, 2312.97021, 7762.28955),
+        ["Duality Reaper"] = Vector3.new(4763.06934, 501.713593, -4344.83838),
+        ["Za, the Eldest"] = Vector3.new(4001.55908, 421.515015, -3794.19727),
+        ["Ra, the Enlightener"] = Vector3.new(4801.12695, 1646.30347, 2083.19116),
+        ["Wa, the Curious"] = Vector3.new(4821.5874, 3226.32788, 5868.81787),
+    },
+    [6144637080] = { -- Sector-235
+        ["Suspended Unborn"] = Vector3.new(-5324.62305, 427.934784, 3754.23682),
+        ["Limor the Devourer"] = Vector3.new(-1093.02625, -169.141785, 7769.1875),
+        ["Radioactive Experiment"] = Vector3.new(-4643.86816, 425.090515, 3782.8252),
     },
 }
 
@@ -547,7 +602,7 @@ installRemoteHook = function()
     end)
 end
 pcall(installRemoteHook)
-print("[v27] remote hook ok")
+print("[v28] remote hook ok")
 
 ----------------------------------------------------------------
 -- AUTO DISMANTLER (remote format from public SB2 scripts:
@@ -884,6 +939,22 @@ local function teleportToMob(name)
             statusText = "teleported to " .. name .. " (cached)"
             return true
         end
+    end
+    -- static community/wiki coordinates
+    local wp = WIKI_POS[game.PlaceId]
+    local wpos = wp and wp[name]
+    if wpos then
+        task.spawn(function()
+            streamAround(wpos)
+            task.wait(0.8)
+            local char, hrp = getChar()
+            if hrp and not Library.Unloaded then
+                hrp.CFrame = CFrame.new(wpos + Vector3.new(0, T.HoverHeight, 0))
+                streamAround(wpos)
+                statusText = "teleported to " .. name .. " (static coords)"
+            end
+        end)
+        return true
     end
     Library:Notify("No position known for " .. name .. " yet")
 end
@@ -1596,4 +1667,4 @@ task.spawn(function()
     end
 end)
 
-print("[MajesticModz SB2 Hub] v27 (Linoria UI) loaded OK - full wiki mob/boss lists at spawn.")
+print("[MajesticModz SB2 Hub] v28 (Linoria UI) loaded OK - static boss/miniboss teleport coords.")
