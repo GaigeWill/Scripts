@@ -1,8 +1,8 @@
--- MajesticModz'z SB2 Hub - v34 (Linoria UI)
+-- MajesticModz'z SB2 Hub - v35 (Linoria UI)
 -- Repo: https://github.com/GaigeWill/Scripts
 -- UI: LinoriaLib by violin-suzutsuki/mstudio45 (https://github.com/mstudio45/LinoriaLib)
 
-print("[MajesticModz SB2 Hub] v34 (Linoria UI) starting...")
+print("[MajesticModz SB2 Hub] v35 (Linoria UI) starting...")
 
 local Players = game:GetService("Players")
 local UserInput = game:GetService("UserInputService")
@@ -645,7 +645,7 @@ installRemoteHook = function()
     end)
 end
 pcall(installRemoteHook)
-print("[v34] remote hook ok")
+print("[v35] remote hook ok")
 
 ----------------------------------------------------------------
 -- AUTO DISMANTLER (remote format from public SB2 scripts:
@@ -1183,17 +1183,18 @@ end
 
 local doorCache, doorCacheTime = {}, 0
 local function findDoors(force)
-    if not force and #doorCache > 0 and os.clock() - doorCacheTime < 30 then return doorCache end
+    if not force and #doorCache > 0 and os.clock() - doorCacheTime < 60 then return doorCache end
     local seenPos, doors = {}, {}
     pcall(function()
         for _, d in ipairs(workspace:GetDescendants()) do
-            local pos = nil
+            local pos, prompt = nil, nil
             if d:IsA("BasePart") and d.Name:lower():find("door") then
                 pos = d.Position
             elseif d:IsA("ProximityPrompt") then
                 local at = (d.ActionText or ""):lower()
                 local ot = (d.ObjectText or ""):lower()
                 if at:find("knock") or ot:find("knock") or at:find("trick") or ot:find("door") then
+                    prompt = d
                     local p = d.Parent
                     if p and p:IsA("BasePart") then
                         pos = p.Position
@@ -1207,7 +1208,7 @@ local function findDoors(force)
                 local key = math.floor(pos.X / 8) .. "," .. math.floor(pos.Z / 8)
                 if not seenPos[key] then
                     seenPos[key] = true
-                    table.insert(doors, pos)
+                    table.insert(doors, { pos = pos, prompt = prompt })
                 end
             end
         end
@@ -1224,7 +1225,15 @@ local candyTotal = 0
 totGroup:AddToggle("AutoKnock", {
     Text = "Auto Knock (farm candy)",
     Default = false,
-    Callback = function(v) autoKnock = v end,
+    Callback = function(v)
+        autoKnock = v
+        if v then
+            task.spawn(function()
+                local doors = findDoors(true)
+                print("[Event] auto knock: " .. #doors .. " doors ready")
+            end)
+        end
+    end,
 })
 totGroup:AddButton({
     Text = "Scan for doors",
@@ -1269,14 +1278,14 @@ end)
 -- wait out any death/respawn, then repeat after a short cooldown
 task.spawn(function()
     while not Library.Unloaded do
-        task.wait(1)
+        task.wait(0.5)
         if autoKnock then
             local doors = findDoors(false)
             if #doors == 0 then
                 statusText = "event: no doors found (scan in Arcadia)"
                 task.wait(3)
             else
-                for i, pos in ipairs(doors) do
+                for i, rec in ipairs(doors) do
                     if not autoKnock then break end
                     local char, hrp = getChar()
                     local waited = 0
@@ -1286,13 +1295,21 @@ task.spawn(function()
                         char, hrp = getChar()
                     end
                     if not autoKnock or not hrp then break end
-                    hrp.CFrame = CFrame.new(pos + Vector3.new(0, 4, 0))
-                    local r = getTrickRemote()
-                    if r then r:FireServer("Knock") end
+                    hrp.CFrame = CFrame.new(rec.pos + Vector3.new(0, 4, 0))
+                    -- prefer the real interaction (simulated E-hold on the door
+                    -- prompt); fall back to the raw Knock remote
+                    local knocked = false
+                    if rec.prompt and fireproximityprompt then
+                        knocked = pcall(fireproximityprompt, rec.prompt)
+                    end
+                    if not knocked then
+                        local r = getTrickRemote()
+                        if r then r:FireServer("Knock") end
+                    end
                     statusText = "event: knocking door " .. i .. "/" .. #doors
-                    task.wait(2.5)
+                    task.wait(1.1)
                 end
-                if autoKnock then task.wait(5) end
+                if autoKnock then task.wait(3) end
             end
         end
     end
@@ -2121,4 +2138,4 @@ task.spawn(function()
     end
 end)
 
-print("[MajesticModz SB2 Hub] v34 (Linoria UI) loaded OK - auto vel farm + exploit lab.")
+print("[MajesticModz SB2 Hub] v35 (Linoria UI) loaded OK - fast auto knock with prompt triggering.")
