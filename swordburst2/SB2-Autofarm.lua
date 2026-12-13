@@ -1,8 +1,8 @@
--- MajesticModz'z SB2 Hub - v21 (Linoria UI)
+-- MajesticModz'z SB2 Hub - v22 (Linoria UI)
 -- Repo: https://github.com/GaigeWill/Scripts
 -- UI: LinoriaLib by violin-suzutsuki/mstudio45 (https://github.com/mstudio45/LinoriaLib)
 
-print("[MajesticModz SB2 Hub] v21 (Linoria UI) starting...")
+print("[MajesticModz SB2 Hub] v22 (Linoria UI) starting...")
 
 local Players = game:GetService("Players")
 local UserInput = game:GetService("UserInputService")
@@ -40,7 +40,7 @@ local T = {
     JumpPower = 50,
     ToggleKey = Enum.KeyCode.F,
     RemoteLog = false,
-    RGBOn = false,
+    RGBOn = true,
     RGBSpeed = 1.5,
 }
 
@@ -480,7 +480,7 @@ installRemoteHook = function()
     end)
 end
 pcall(installRemoteHook)
-print("[v21] remote hook ok")
+print("[v22] remote hook ok")
 
 ----------------------------------------------------------------
 -- AUTO DISMANTLER (remote format from public SB2 scripts:
@@ -581,10 +581,20 @@ end
 ----------------------------------------------------------------
 -- WINDOW
 ----------------------------------------------------------------
+-- capture default colors before any RGB loop touches them
+local DEFAULT_ACCENT = Library.AccentColor
+local DEFAULT_ACCENT_DARK = Library.AccentColorDark
+local DEFAULT_FONTCOLOR = Library.FontColor
+
+-- 125% scale: bigger text/elements (undo here if it ever feels too chunky)
+pcall(function() Library:SetDPIScale(125) end)
+
 local Window = Library:CreateWindow({
     Title = "MajesticModz'z SB2 Hub",
     Center = true,
     AutoShow = true,
+    Resizable = true,
+    Size = UDim2.fromOffset(600, 500),
 })
 
 local Tabs = {
@@ -1011,9 +1021,19 @@ debugGroup:AddToggle("RemoteLog", {
 
 local themeGroup = Tabs.UISettings:AddLeftGroupbox("Theme")
 themeGroup:AddToggle("RGBAccent", {
-    Text = "Rainbow Accent",
-    Default = false,
-    Callback = function(v) T.RGBOn = v end,
+    Text = "Rainbow Text + Accent",
+    Default = true,
+    Callback = function(v)
+        T.RGBOn = v
+        if not v then
+            pcall(function()
+                Library.AccentColor = DEFAULT_ACCENT
+                Library.AccentColorDark = DEFAULT_ACCENT_DARK
+                Library.FontColor = DEFAULT_FONTCOLOR
+                Library:UpdateColorsUsingRegistry()
+            end)
+        end
+    end,
 })
 themeGroup:AddSlider("RGBSpeed", {
     Text = "Rainbow Speed",
@@ -1039,19 +1059,35 @@ if okSM and SaveManager then
     end)
 end
 
--- rainbow accent loop (recolors Linoria's registry live)
+-- rainbow loop: flows every text label AND all accent elements (knobs,
+-- sliders, section titles, selected dropdown values) through the hue
 task.spawn(function()
     while not Library.Unloaded do
         if T.RGBOn then
             local hue = (tick() * T.RGBSpeed * 0.15) % 1
-            local c = Color3.fromHSV(hue, 0.75, 1)
+            local accent = Color3.fromHSV(hue, 0.75, 1)
+            local text = Color3.fromHSV(hue, 0.45, 1)
             pcall(function()
-                Library.AccentColor = c
-                Library.AccentColorDark = Library:GetDarkerColor(c)
+                Library.AccentColor = accent
+                Library.AccentColorDark = Library:GetDarkerColor(accent)
+                Library.FontColor = text
                 Library:UpdateColorsUsingRegistry()
             end)
         end
         task.wait(0.09)
+    end
+end)
+
+-- force a layout pass on every tab once everything is built (fixes groupbox
+-- columns staying collapsed in the top-left corner on some executors)
+task.delay(0.5, function()
+    for _, tab in pairs(Tabs) do
+        pcall(function() tab:Resize() end)
+    end
+end)
+task.delay(2.5, function()
+    for _, tab in pairs(Tabs) do
+        pcall(function() tab:Resize() end)
     end
 end)
 
@@ -1292,4 +1328,4 @@ task.spawn(function()
     end
 end)
 
-print("[MajesticModz SB2 Hub] v21 (Linoria UI) loaded OK - dropdowns, mob cache, dismantler, colored drop log.")
+print("[MajesticModz SB2 Hub] v22 (Linoria UI) loaded OK - resizable window, DPI fix, flowing RGB, layout force.")
