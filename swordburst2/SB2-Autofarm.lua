@@ -1,7 +1,7 @@
 -- MajesticModz'z SB2 Hub - v11
 -- Repo: https://github.com/GaigeWill/Scripts
 
-print("[MajesticModz SB2 Hub] v15 starting...")
+print("[MajesticModz SB2 Hub] v16 starting...")
 local Players = game:GetService("Players")
 local UserInput = game:GetService("UserInputService")
 local TweenService = game:GetService("TweenService")
@@ -40,33 +40,53 @@ local recentHits = {}  -- timestamps of our registered hits (hits/sec meter)
 
 -- floor place IDs discovered from your portal travels (persisted in workspace)
 local knownFloors = {}
+local floorNames = {} -- id -> place display name ("F10: Transylvania" style)
 local floorUI = nil
 local function loadFloors()
     pcall(function()
         if isfile("SB2Floors.txt") then
-            for id in readfile("SB2Floors.txt"):gmatch("%d+") do
+            for line in readfile("SB2Floors.txt"):gmatch("[^\r\n]+") do
+                local id, name = line:match("^(%d+)%|?(.*)$")
                 knownFloors[tonumber(id)] = true
+                if name and name ~= "" then floorNames[tonumber(id)] = name end
             end
         end
     end)
 end
 local function saveFloors()
     pcall(function()
-        local ids = {}
-        for id in pairs(knownFloors) do ids[#ids+1] = tostring(id) end
-        writefile("SB2Floors.txt", table.concat(ids, "\n"))
+        local lines = {}
+        for id in pairs(knownFloors) do
+            lines[#lines+1] = tostring(id) .. "|" .. (floorNames[id] or "")
+        end
+        writefile("SB2Floors.txt", table.concat(lines, "\n"))
+    end)
+end
+local function fetchFloorName(id)
+    if floorNames[id] then return end
+    task.spawn(function()
+        local ok, info = pcall(function()
+            return game:GetService("MarketplaceService"):GetProductInfo(id)
+        end)
+        if ok and info and info.Name then
+            floorNames[id] = info.Name
+            saveFloors()
+            if floorUI then floorUI() end
+        end
     end)
 end
 local function recordFloor(id)
     if type(id) == "number" and not knownFloors[id] then
         knownFloors[id] = true
         saveFloors()
+        fetchFloorName(id)
         if floorUI then floorUI() end
         print("[SB2] floor place ID discovered: " .. id)
     end
 end
 loadFloors()
 recordFloor(game.PlaceId) -- the floor we're standing on counts as known
+for id in pairs(knownFloors) do fetchFloorName(id) end
 
 ----------------------------------------------------------------
 -- MOB LOGIC
@@ -207,16 +227,11 @@ local function collectMobInfo()
     return info, order
 end
 
--- bosses: anything with a difficulty tag that isn't a basic tier, or boss-ish name
-local BASIC_TIERS = { easy = true, normal = true, medium = true, low = true }
+-- bosses carry NO difficulty tag (verified: "Mortis the Flaming Sear difficulty=nil");
+-- regular mobs carry tier tags like Easy. So: no tag (or boss-ish name) = boss.
 local function isBossRecord(rec, name)
-    local n = name:lower()
-    if n:find("boss", 1, true) then return true end
-    if rec.difficulty then
-        local d = rec.difficulty:lower()
-        if not BASIC_TIERS[d] then return true end
-    end
-    return false
+    if name:lower():find("boss", 1, true) then return true end
+    return rec.difficulty == nil or rec.difficulty == ""
 end
 
 ----------------------------------------------------------------
@@ -696,6 +711,32 @@ installRemoteHook = function()
         end))
     end)
 
+    -- GUI notification watcher: drops don't ride the remotes (verified by capture),
+    -- so watch new TextLabels in PlayerGui for rarity keywords
+    task.delay(2, function()
+        pcall(function()
+            local pg = LocalPlayer:WaitForChild("PlayerGui")
+            local lastText, lastTime = "", 0
+            pg.DescendantAdded:Connect(function(d)
+                if not (d:IsA("TextLabel") or d:IsA("TextButton")) then return end
+                local txt = d.Text
+                if type(txt) ~= "string" or #txt < 3 then return end
+                if T.RemoteLog then print("[GuiLog] " .. txt:sub(1, 150)) end
+                local low = txt:lower()
+                for r in pairs(RARITIES) do
+                    if low:find(r, 1, true) then
+                        local now = os.clock()
+                        if not (txt == lastText and now - lastTime < 1) then
+                            lastText, lastTime = txt, now
+                            recordDrop(txt, RARITIES[r])
+                        end
+                        break
+                    end
+                end
+            end)
+        end)
+    end)
+
     -- incoming (server -> client): drop log detection (deferred 2s to rule out load-order crashes)
     task.delay(2, function()
     pcall(function()
@@ -730,7 +771,7 @@ installRemoteHook = function()
     end)
 end
 pcall(installRemoteHook)
-print("[v15] remote hook ok")
+print("[v16] remote hook ok")
 
 -- status readout
 local Status = Instance.new("TextLabel")
@@ -820,7 +861,12 @@ local function refreshMobList()
         lootSec(btn, 28)
         Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 4)
         btn.MouseButton1Click:Connect(function()
-            T.TargetOnly = name
+            -- clicking the selected mob again clears back to all mobs
+            if T.TargetOnly == name then
+                T.TargetOnly = ""
+            else
+                T.TargetOnly = name
+            end
             currentTarget = nil
             refreshMobList()
         end)
@@ -860,18 +906,23 @@ local bossButtons = {}
 local function refreshBossList()
     for _, b in ipairs(bossButtons) do b:Destroy() end
     bossButtons = {}
-    -- bosses carry no tag (verified: "Mortis the Flaming Sear difficulty=nil"),
-    -- so rank ALL mobs by health: bosses dominate the top of the list
+    local info = collectMobInfo()
     local entries = {}
-    for _, m in ipairs(listMobs()) do
-        if isMob(m) and m:FindFirstChild("HumanoidRootPart") then
-            table.insert(entries, {name = m.Name, hp = mobHealth(m)})
+    for name, rec in pairs(info) do
+        if isBossRecord(rec, name) then
+            table.insert(entries, {name = name, hp = nil})
         end
     end
-    table.sort(entries, function(a, b) return a.hp > b.hp end)
+    -- health for display
+    for _, m in ipairs(listMobs()) do
+        for _, e in ipairs(entries) do
+            if e.name == m.Name then e.hp = mobHealth(m) end
+        end
+    end
+    table.sort(entries, function(a, b) return (a.hp or 0) > (b.hp or 0) end)
     local found = 0
     for i, e in ipairs(entries) do
-        if i > 12 then break end -- top 12 by health
+        if i > 12 then break end
         found = found + 1
         local btn = Instance.new("TextButton")
         btn.BackgroundColor3 = ITEM
@@ -924,7 +975,7 @@ local function refreshPortalList()
     for _, b in ipairs(portalButtons) do b:Destroy() end
     portalButtons = {}
     local char, hrp = getChar()
-    local portals = {}
+    local portals, spawnMarkers = {}, {}
     for _, d in ipairs(workspace:GetDescendants()) do
         if d:IsA("Model") and d.Name == "TeleportSystem" then
             local targetPart
@@ -936,11 +987,21 @@ local function refreshPortalList()
                 end
             end
             if targetPart then
-                local label = d.Parent and d.Parent.Name or "?"
-                table.insert(portals, {part = targetPart, label = label,
-                    dist = hrp and (targetPart.Position - hrp.Position).Magnitude or 0})
+                table.insert(portals, {part = targetPart, label = "?"})
             end
+        elseif d:IsA("Model") and d.Name:sub(1, 6) == "ASpawn" and d:FindFirstChildOfClass("BasePart") then
+            table.insert(spawnMarkers, {name = d.Name:sub(7), pos = d:FindFirstChildOfClass("BasePart").Position})
         end
+    end
+    -- name each portal by the nearest ASpawn marker (stripped), so buttons aren't blind
+    for _, p in ipairs(portals) do
+        local best, bestDist = nil, math.huge
+        for _, s in ipairs(spawnMarkers) do
+            local dist = (p.part.Position - s.pos).Magnitude
+            if dist < bestDist then bestDist, best = dist, s.name end
+        end
+        p.label = best or (p.part.Parent.Parent and p.part.Parent.Parent.Name) or "?"
+        p.dist = hrp and (p.part.Position - hrp.Position).Magnitude or 0
     end
     table.sort(portals, function(a, b) return a.dist < b.dist end)
     if #portals == 0 then
@@ -1018,7 +1079,7 @@ floorUI = function()
         local btn = Instance.new("TextButton")
         btn.BackgroundColor3 = id == game.PlaceId and ACCENT or ITEM
         btn.BorderSizePixel = 0
-        btn.Text = "  Go to floor place " .. id .. (id == game.PlaceId and "  (you are here)" or "")
+        btn.Text = "  " .. (floorNames[id] or ("Floor place " .. id)) .. (id == game.PlaceId and "  (you are here)" or "")
         btn.TextXAlignment = Enum.TextXAlignment.Left
         btn.TextColor3 = TEXT
         btn.Font = Enum.Font.Gotham
@@ -1280,4 +1341,4 @@ task.spawn(function()
     end
 end)
 
-print("[MajesticModz SB2 Hub] v15 loaded OK - combo cycle, broad boss scan, drop parse v2.")
+print("[MajesticModz SB2 Hub] v16 loaded OK - combo cycle, broad boss scan, drop parse v2.")
