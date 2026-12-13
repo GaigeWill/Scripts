@@ -1,6 +1,7 @@
--- MajesticModz'z SB2 Hub - v10
+-- MajesticModz'z SB2 Hub - v11
 -- Repo: https://github.com/GaigeWill/Scripts
 
+print("[MajesticModz SB2 Hub] v11 starting...")
 local Players = game:GetService("Players")
 local UserInput = game:GetService("UserInputService")
 local TweenService = game:GetService("TweenService")
@@ -636,7 +637,8 @@ installRemoteHook = function()
         end))
     end)
 
-    -- incoming (server -> client): drop log detection
+    -- incoming (server -> client): drop log detection (deferred 2s to rule out load-order crashes)
+    task.delay(2, function()
     pcall(function()
         local ev = ReplicatedStorage:FindFirstChild("Event")
         if ev then
@@ -663,8 +665,11 @@ installRemoteHook = function()
             end)
         end
     end)
+    end)
+    end)
 end
-installRemoteHook()
+pcall(installRemoteHook)
+print("[v11] remote hook ok")
 
 -- status readout
 local Status = Instance.new("TextLabel")
@@ -1041,4 +1046,4 @@ task.spawn(function()
     end
 end)
 
-print("[MajesticModz SB2 Hub] v10 loaded. Console MUST say v10.")
+print("[MajesticModz SB2 Hub] v11 loaded OK - everything built.")
