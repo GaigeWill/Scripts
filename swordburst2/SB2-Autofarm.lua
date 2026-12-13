@@ -1,8 +1,8 @@
--- MajesticModz'z SB2 Hub - v47 (Linoria UI)
+-- MajesticModz'z SB2 Hub - v48 (Linoria UI)
 -- Repo: https://github.com/GaigeWill/Scripts
 -- UI: LinoriaLib by violin-suzutsuki/mstudio45 (https://github.com/mstudio45/LinoriaLib)
 
-print("[MajesticModz SB2 Hub] v47 (Linoria UI) starting...")
+print("[MajesticModz SB2 Hub] v48 (Linoria UI) starting...")
 
 local Players = game:GetService("Players")
 local UserInput = game:GetService("UserInputService")
@@ -647,7 +647,7 @@ installRemoteHook = function()
     end)
 end
 pcall(installRemoteHook)
-print("[v47] remote hook ok")
+print("[v48] remote hook ok")
 
 ----------------------------------------------------------------
 -- AUTO DISMANTLER (remote format from public SB2 scripts:
@@ -1565,10 +1565,11 @@ betweenGroup:AddToggle("BlackoutHelper", {
         print("[Between] blackout helper " .. (v and "ON" or "off"))
     end,
 })
-betweenGroup:AddLabel("BLACKOUT WAVE: the helper finds the light orb (bright ball near you) and parks you inside it while Kill Aura farms the soul mobs; any part named Soul within reach gets touched automatically. Leave it on for the whole run - it only takes over when an orb exists.", true)
+betweenGroup:AddLabel("BLACKOUT WAVE: souls only count when both you AND the mob are in the light when it dies. The helper parks you dead-center in the orb; Kill Aura kills the mobs that reach the light - that's the whole recipe. Leave it on for the run - it only takes over when an orb exists.", true)
 
 ----------------------------------------------------------------
--- blackout helper: find the light orb + soul pickups
+-- blackout helper: find the light orb (souls count when the mob dies
+-- while you stand in the light - no pickups to touch)
 ----------------------------------------------------------------
 local function findBlackoutOrb()
     local best, bestDist = nil, math.huge
@@ -1595,44 +1596,15 @@ local function findBlackoutOrb()
     end)
     return best
 end
-local function findSoulPart()
-    local char, hrp = getChar()
-    if not hrp then return nil end
-    local found = nil
-    pcall(function()
-        for _, d in ipairs(workspace:GetDescendants()) do
-            if d:IsA("BasePart") and d.Name:lower():find("soul", 1, true) then
-                local dist = (d.Position - hrp.Position).Magnitude
-                if dist < 100 then
-                    found = d
-                    break
-                end
-            end
-        end
-    end)
-    return found
-end
 task.spawn(function()
     while not Library.Unloaded do
         task.wait(1)
         if T.Blackout then
-            -- refresh the orb (cached between scans)
             if not blackoutOrb or not blackoutOrb.Parent then
                 blackoutOrb = findBlackoutOrb()
                 if blackoutOrb then
                     print("[Between] blackout light orb found: " .. blackoutOrb.Name)
                 end
-            end
-            -- touch a nearby soul pickup, then the hover returns us to the orb
-            local soul = findSoulPart()
-            if soul then
-                pcall(function()
-                    local char, hrp = getChar()
-                    if hrp then
-                        hrp.CFrame = CFrame.new(soul.Position + Vector3.new(0, 2, 0))
-                        soulTouchUntil = os.clock() + 0.4
-                    end
-                end)
             end
         end
     end
@@ -2474,7 +2446,6 @@ end)
 local nextAutoTravel = 0
 RunService.Heartbeat:Connect(function()
     if not (masterOn and (T.HoverFarm or T.BossCycle or T.Blackout)) then return end
-    if os.clock() < soulTouchUntil then return end -- let the soul touch land
     local ok, err = pcall(function()
         local char, hrp = getChar()
         if not hrp then return end
@@ -2610,4 +2581,4 @@ task.spawn(function()
     end
 end)
 
-print("[MajesticModz SB2 Hub] v47 (Linoria UI) loaded OK - blackout wave helper.")
+print("[MajesticModz SB2 Hub] v48 (Linoria UI) loaded OK - blackout souls = kill-in-light.")
