@@ -1,14 +1,28 @@
--- MajesticModz'z SB2 Hub - v11
+-- MajesticModz'z SB2 Hub - v21 (Linoria UI)
 -- Repo: https://github.com/GaigeWill/Scripts
+-- UI: LinoriaLib by violin-suzutsuki/mstudio45 (https://github.com/mstudio45/LinoriaLib)
 
-print("[MajesticModz SB2 Hub] v20 starting...")
+print("[MajesticModz SB2 Hub] v21 (Linoria UI) starting...")
+
 local Players = game:GetService("Players")
 local UserInput = game:GetService("UserInputService")
-local TweenService = game:GetService("TweenService")
 local RunService = game:GetService("RunService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local VirtualUser = game:GetService("VirtualUser")
 local LocalPlayer = Players.LocalPlayer
+
+----------------------------------------------------------------
+-- LOAD LINORIA
+----------------------------------------------------------------
+local LinoriaRepo = "https://raw.githubusercontent.com/mstudio45/LinoriaLib/main/"
+local okLib, Library = pcall(function() return loadstring(game:HttpGet(LinoriaRepo .. "Library.lua"))() end)
+if not okLib or not Library then
+    warn("[MajesticModz SB2 Hub] failed to load LinoriaLib: " .. tostring(Library))
+    return
+end
+local okTM, ThemeManager = pcall(function() return loadstring(game:HttpGet(LinoriaRepo .. "addons/ThemeManager.lua"))() end)
+local okSM, SaveManager = pcall(function() return loadstring(game:HttpGet(LinoriaRepo .. "addons/SaveManager.lua"))() end)
+print("[MajesticModz SB2 Hub] Linoria loaded (ThemeManager: " .. tostring(okTM) .. ", SaveManager: " .. tostring(okSM) .. ")")
 
 ----------------------------------------------------------------
 -- CONFIG / STATE
@@ -18,7 +32,7 @@ local T = {
     AttackRange = 14,
     AttackRate = 0.06,
     HitsPerSwing = 4,
-    ComboCycle = true,   -- cycles the payload combo field for faster kills
+    ComboCycle = true,
     TargetOnly = "",
     HoverFarm = false,
     HoverHeight = 9,
@@ -26,23 +40,23 @@ local T = {
     JumpPower = 50,
     ToggleKey = Enum.KeyCode.F,
     RemoteLog = false,
-    RGBOn = true,
+    RGBOn = false,
     RGBSpeed = 1.5,
 }
 
 local masterOn = true
 local installRemoteHook
 local lastCombatPayload
-local rgbKnobs = {}
-local dropLog = {}     -- {time, name, rarity}
-local dropLogUI = nil  -- set when Drop Log tab builds; function to redraw
-local recentHits = {}  -- timestamps of our registered hits (hits/sec meter)
+local dropLog = {}      -- {time, name, rarity} newest first
+local dropLogUI = nil   -- redraw fn, set when Drop Log tab builds
+local recentHits = {}   -- hits/sec meter
+local statusText = "idle"
 
--- floor place IDs discovered from your portal travels (persisted in workspace)
+----------------------------------------------------------------
+-- FLOOR DATA (persisted)
+----------------------------------------------------------------
 local knownFloors = {}
-local floorNames = {} -- id -> place display name ("F10: Transylvania" style)
-local floorUI = nil
--- full official floor list (IDs verified from public SB2 script repos; SB2 has no Floor 6)
+local floorNames = {} -- id -> display name
 local FLOOR_ORDER = {
     {id = 542351431, label = "Floor 1"},
     {id = 548231754, label = "Floor 2"},
@@ -59,11 +73,12 @@ local FLOOR_ORDER = {
     {id = 11331145451, label = "Halloween Event"},
 }
 for _, f in ipairs(FLOOR_ORDER) do knownFloors[f.id] = true end
+
 local function loadFloors()
     pcall(function()
         if isfile("SB2Floors.txt") then
             for line in readfile("SB2Floors.txt"):gmatch("[^\r\n]+") do
-                local id, name = line:match("^(%d+)%|?(.*)$")
+                local id, name = line:match("^(%d+)|?(.*)$")
                 knownFloors[tonumber(id)] = true
                 if name and name ~= "" then floorNames[tonumber(id)] = name end
             end
@@ -79,6 +94,7 @@ local function saveFloors()
         writefile("SB2Floors.txt", table.concat(lines, "\n"))
     end)
 end
+local floorUI = nil -- redraw floors dropdown
 local function fetchFloorName(id)
     if floorNames[id] then return end
     task.spawn(function()
@@ -102,8 +118,80 @@ local function recordFloor(id)
     end
 end
 loadFloors()
-recordFloor(game.PlaceId) -- the floor we're standing on counts as known
+recordFloor(game.PlaceId)
 for id in pairs(knownFloors) do fetchFloorName(id) end
+
+----------------------------------------------------------------
+-- MOB CACHE (persisted per floor - lets the menus show every
+-- mob/boss from spawn even before the client streams them in)
+----------------------------------------------------------------
+-- file format: placeId|name|difficulty|class|hp|x|y|z
+local mobCache = {} -- [placeId] = { [name] = {diff, class, hp, pos} }
+local function loadMobCache()
+    pcall(function()
+        if isfile("SB2Mobs.txt") then
+            for line in readfile("SB2Mobs.txt"):gmatch("[^\r\n]+") do
+                local pid, name, diff, class, hp, x, y, z =
+                    line:match("^(%d+)|([^|]*)|([^|]*)|([^|]*)|(%d+)|([%-%d%.]+)|([%-%d%.]+)|([%-%d%.]+)$")
+                local n = tonumber(pid)
+                if n and name ~= "" then
+                    mobCache[n] = mobCache[n] or {}
+                    mobCache[n][name] = {
+                        diff = diff ~= "" and diff or nil,
+                        class = class,
+                        hp = tonumber(hp) or 0,
+                        pos = Vector3.new(tonumber(x) or 0, tonumber(y) or 0, tonumber(z) or 0),
+                    }
+                end
+            end
+        end
+    end)
+end
+local function saveMobCache()
+    pcall(function()
+        local lines = {}
+        for pid, recs in pairs(mobCache) do
+            for name, r in pairs(recs) do
+                lines[#lines+1] = string.format("%d|%s|%s|%s|%d|%.1f|%.1f|%.1f",
+                    pid, name, r.diff or "", r.class or "", r.hp or 0,
+                    r.pos and r.pos.X or 0, r.pos and r.pos.Y or 0, r.pos and r.pos.Z or 0)
+            end
+        end
+        writefile("SB2Mobs.txt", table.concat(lines, "\n"))
+    end)
+end
+loadMobCache()
+
+-- portal cache: placeId|label|x|y|z (portals only exist client-side when
+-- streamed in, so cache their pad positions for spawn-time access)
+local portalCache = {} -- [placeId] = { [label] = {pos = Vector3} }
+local function loadPortalCache()
+    pcall(function()
+        if isfile("SB2Portals.txt") then
+            for line in readfile("SB2Portals.txt"):gmatch("[^\r\n]+") do
+                local pid, label, x, y, z = line:match("^(%d+)|([^|]*)|([%-%d%.]+)|([%-%d%.]+)|([%-%d%.]+)$")
+                local n = tonumber(pid)
+                if n and label ~= "" then
+                    portalCache[n] = portalCache[n] or {}
+                    portalCache[n][label] = { pos = Vector3.new(tonumber(x) or 0, tonumber(y) or 0, tonumber(z) or 0) }
+                end
+            end
+        end
+    end)
+end
+local function savePortalCache()
+    pcall(function()
+        local lines = {}
+        for pid, recs in pairs(portalCache) do
+            for label, r in pairs(recs) do
+                lines[#lines+1] = string.format("%d|%s|%.1f|%.1f|%.1f", pid, label,
+                    r.pos.X, r.pos.Y, r.pos.Z)
+            end
+        end
+        writefile("SB2Portals.txt", table.concat(lines, "\n"))
+    end)
+end
+loadPortalCache()
 
 ----------------------------------------------------------------
 -- MOB LOGIC
@@ -133,8 +221,6 @@ local function listMobs()
     return mobsFolder and mobsFolder:GetChildren() or {}
 end
 
--- respectTarget: true = only the selected mob type (hover target);
--- false = ALL mobs (the kill aura hits everything in range regardless of selection)
 local function findMobs(rootPos, respectTarget)
     local mobs = {}
     for _, d in ipairs(listMobs()) do
@@ -166,6 +252,15 @@ local function pickTarget(hrp)
     return nil
 end
 
+-- ask the server to stream instances around a position (helps when
+-- teleporting to cached mob/portal spots from spawn)
+local function streamAround(pos)
+    if typeof(pos) ~= "Vector3" then return end
+    task.spawn(function()
+        pcall(function() LocalPlayer:RequestStreamAroundAsync(pos) end)
+    end)
+end
+
 ----------------------------------------------------------------
 -- ATTACKS
 ----------------------------------------------------------------
@@ -176,8 +271,6 @@ local function swingRemote(target)
     local payload = table.clone(lastCombatPayload.data)
     payload[2] = target.model
     if T.ComboCycle and payload[4] ~= nil then
-        -- field 4 is the STRING "2" in real swings (verified by capture):
-        -- cycle it as strings 1..3 like real combos; a frozen value throttles damage
         comboCounter = comboCounter + 1
         payload[4] = tostring(((comboCounter - 1) % 3) + 1)
     end
@@ -216,409 +309,35 @@ local function trySelfArm()
 end
 
 ----------------------------------------------------------------
--- MOB INFO (selector + boss list)
-----------------------------------------------------------------
-local function collectMobInfo()
-    local info, order = {}, {}
-    for _, m in ipairs(listMobs()) do
-        local entity = m:FindFirstChild("Entity")
-        if entity and entity:FindFirstChild("Health") then
-            if not info[m.Name] then
-                info[m.Name] = {}
-                table.insert(order, m.Name)
-            end
-            local rec = info[m.Name]
-            local diff = entity:FindFirstChild("Difficulty")
-            if diff and diff.Value ~= "" then rec.difficulty = diff.Value end
-            local drops = entity:FindFirstChild("Drops")
-            if drops then
-                rec.drops = rec.drops or {}
-                for _, d in ipairs(drops:GetChildren()) do
-                    if d:IsA("StringValue") then
-                        table.insert(rec.drops, d.Value ~= "" and d.Value or d.Name)
-                    else
-                        table.insert(rec.drops, d.Name)
-                    end
-                end
-            end
-        end
-    end
-    return info, order
-end
-
--- bosses carry NO difficulty tag (verified: "Mortis the Flaming Sear difficulty=nil");
--- regular mobs carry tier tags like Easy. So: no tag (or boss-ish name) = boss.
-local function isBossRecord(rec, name)
-    if name:lower():find("boss", 1, true) then return true end
-    return rec.difficulty == nil or rec.difficulty == ""
-end
-
-----------------------------------------------------------------
--- UI LIBRARY
-----------------------------------------------------------------
-local BACK     = Color3.fromRGB(22, 22, 22)
-local SECTION  = Color3.fromRGB(28, 28, 28)
-local ITEM     = Color3.fromRGB(35, 35, 35)
-local ACCENT   = Color3.fromRGB(126, 72, 224)
-local TEXT     = Color3.fromRGB(235, 235, 235)
-local DIMTEXT  = Color3.fromRGB(160, 160, 160)
-
-local guiParent
-pcall(function() guiParent = gethui and gethui() or nil end)
-if not guiParent then
-    local ok = pcall(function() guiParent = game:GetService("CoreGui") end)
-    if not ok or not guiParent then
-        guiParent = LocalPlayer:WaitForChild("PlayerGui")
-    end
-end
-
-local Screen = Instance.new("ScreenGui")
-Screen.Name = "SB2_Autofarm"
-Screen.Parent = guiParent
-Screen.ResetOnSpawn = false
-
-local Main = Instance.new("Frame")
-Main.Size = UDim2.fromOffset(520, 420)
-Main.Position = UDim2.fromOffset(40, 100)
-Main.BackgroundColor3 = BACK
-Main.BorderSizePixel = 0
-Main.Active = true
-Main.ClipsDescendants = true
-Main.Parent = Screen
-Instance.new("UICorner", Main).CornerRadius = UDim.new(0, 6)
-
-local TopBar = Instance.new("Frame")
-TopBar.Size = UDim2.new(1, 0, 0, 34)
-TopBar.BackgroundColor3 = Color3.fromRGB(15, 15, 15)
-TopBar.BorderSizePixel = 0
-TopBar.Parent = Main
-Instance.new("UICorner", TopBar).CornerRadius = UDim.new(0, 6)
-
-local Title = Instance.new("TextLabel")
-Title.BackgroundTransparency = 1
-Title.Position = UDim2.fromOffset(12, 0)
-Title.Size = UDim2.new(0, 320, 1, 0)
-Title.Text = "MajesticModz'z SB2 Hub"
-Title.RichText = true
-Title.TextXAlignment = Enum.TextXAlignment.Left
-Title.TextColor3 = TEXT
-Title.Font = Enum.Font.GothamBold
-Title.TextSize = 14
-Title.Parent = TopBar
-
-local minState = false
-local MinBtn = Instance.new("TextButton")
-MinBtn.Size = UDim2.fromOffset(28, 20)
-MinBtn.Position = UDim2.new(1, -66, 0.5, -10)
-MinBtn.BackgroundColor3 = ITEM
-MinBtn.Text = "-"
-MinBtn.TextColor3 = DIMTEXT
-MinBtn.Font = Enum.Font.GothamBold
-MinBtn.TextSize = 14
-MinBtn.Parent = TopBar
-Instance.new("UICorner", MinBtn).CornerRadius = UDim.new(0, 4)
-
-local CloseBtn = MinBtn:Clone()
-CloseBtn.Position = UDim2.new(1, -34, 0.5, -10)
-CloseBtn.Text = "X"
-CloseBtn.Parent = TopBar
-CloseBtn.MouseButton1Click:Connect(function() Screen:Destroy() end)
-
-MinBtn.MouseButton1Click:Connect(function()
-    minState = not minState
-    Main.Size = minState and UDim2.fromOffset(520, 34) or UDim2.fromOffset(520, 420)
-end)
-
-local Sidebar = Instance.new("Frame")
-Sidebar.Position = UDim2.fromOffset(0, 34)
-Sidebar.Size = UDim2.new(0, 100, 1, -34)
-Sidebar.BackgroundColor3 = Color3.fromRGB(18, 18, 18)
-Sidebar.BorderSizePixel = 0
-Sidebar.Parent = Main
-Instance.new("UICorner", Sidebar).CornerRadius = UDim.new(0, 6)
-
-local Content = Instance.new("Frame")
-Content.Position = UDim2.fromOffset(106, 42)
-Content.Size = UDim2.new(1, -118, 1, -52)
-Content.BackgroundTransparency = 1
-Content.Parent = Main
-
-local sideList = Instance.new("UIListLayout")
-sideList.Padding = UDim.new(0, 2)
-sideList.Parent = Sidebar
-
-local tabButtons, tabPages = {}, {}
-
-do
-    local dragging, dragStart, startPos
-    TopBar.InputBegan:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1 then
-            dragging = true
-            dragStart = input.Position
-            startPos = Main.Position
-        end
-    end)
-    UserInput.InputChanged:Connect(function(input)
-        if dragging and input.UserInputType == Enum.UserInputType.MouseMovement then
-            local delta = input.Position - dragStart
-            Main.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
-        end
-    end)
-    UserInput.InputEnded:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1 then dragging = false end
-    end)
-end
-
-local function newTab(name)
-    local btn = Instance.new("TextButton")
-    btn.Size = UDim2.new(1, -12, 0, 28)
-    btn.BackgroundColor3 = Color3.fromRGB(24, 24, 24)
-    btn.BorderSizePixel = 0
-    btn.Text = "  " .. name
-    btn.TextXAlignment = Enum.TextXAlignment.Left
-    btn.TextColor3 = DIMTEXT
-    btn.Font = Enum.Font.GothamMedium
-    btn.TextSize = 13
-    btn.Parent = Sidebar
-    Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 4)
-
-    local page = Instance.new("ScrollingFrame")
-    page.Size = UDim2.new(1, 0, 1, 0)
-    page.BackgroundTransparency = 1
-    page.ScrollBarThickness = 3
-    page.CanvasSize = UDim2.new()
-    page.AutomaticCanvasSize = Enum.AutomaticSize.Y
-    page.Visible = false
-    page.Parent = Content
-    local pl = Instance.new("UIListLayout")
-    pl.Padding = UDim.new(0, 8)
-    pl.Parent = page
-
-    btn.MouseButton1Click:Connect(function()
-        for _, t in ipairs(tabButtons) do t.btn.TextColor3 = DIMTEXT end
-        for _, p in ipairs(tabPages) do p.Visible = false end
-        btn.TextColor3 = TEXT
-        page.Visible = true
-    end)
-
-    table.insert(tabButtons, {name = name, btn = btn})
-    table.insert(tabPages, page)
-    if #tabButtons == 1 then btn.TextColor3 = TEXT page.Visible = true end
-    return page
-end
-
-local function newSection(page, title)
-    local sec = Instance.new("Frame")
-    sec.Size = UDim2.new(1, 0, 0, 0)
-    sec.AutomaticSize = Enum.AutomaticSize.Y
-    sec.BackgroundColor3 = SECTION
-    sec.BorderSizePixel = 0
-    sec.Parent = page
-    Instance.new("UICorner", sec).CornerRadius = UDim.new(0, 5)
-
-    local head = Instance.new("TextLabel")
-    head.Size = UDim2.new(1, 0, 0, 26)
-    head.BackgroundTransparency = 1
-    head.Text = "  " .. title
-    head.TextXAlignment = Enum.TextXAlignment.Left
-    head.TextColor3 = ACCENT
-    head.Font = Enum.Font.GothamBold
-    head.TextSize = 13
-    head.Parent = sec
-
-    local list = Instance.new("UIListLayout")
-    list.Padding = UDim.new(0, 4)
-    list.Parent = sec
-
-    local pad = Instance.new("UIPadding")
-    pad.PaddingBottom = UDim.new(0, 8)
-    pad.PaddingLeft = UDim.new(0, 8)
-    pad.PaddingRight = UDim.new(0, 8)
-    pad.Parent = sec
-
-    return function(props, height)
-        props.Size = UDim2.new(1, 0, 0, height or 34)
-        props.Parent = sec
-    end
-end
-
-local function addToggle(sec, text, default, callback)
-    local row = Instance.new("TextButton")
-    row.BackgroundColor3 = ITEM
-    row.BorderSizePixel = 0
-    row.Text = ""
-    row.AutoButtonColor = false
-    sec(row, 34)
-    Instance.new("UICorner", row).CornerRadius = UDim.new(0, 4)
-
-    local label = Instance.new("TextLabel")
-    label.BackgroundTransparency = 1
-    label.Position = UDim2.fromOffset(10, 0)
-    label.Size = UDim2.new(1, -60, 1, 0)
-    label.Text = text
-    label.TextXAlignment = Enum.TextXAlignment.Left
-    label.TextColor3 = DIMTEXT
-    label.Font = Enum.Font.Gotham
-    label.TextSize = 13
-    label.Parent = row
-
-    local box = Instance.new("Frame")
-    box.AnchorPoint = Vector2.new(1, 0.5)
-    box.Position = UDim2.new(1, -10, 0.5, 0)
-    box.Size = UDim2.fromOffset(34, 16)
-    box.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
-    box.Parent = row
-    Instance.new("UICorner", box).CornerRadius = UDim.new(1, 0)
-
-    local knob = Instance.new("Frame")
-    knob.Size = UDim2.fromOffset(12, 12)
-    knob.Position = UDim2.fromOffset(2, 2)
-    knob.BackgroundColor3 = DIMTEXT
-    knob.Parent = box
-    Instance.new("UICorner", knob).CornerRadius = UDim.new(1, 0)
-
-    local state = default or false
-    local function render()
-        TweenService:Create(knob, TweenInfo.new(0.15), {
-            Position = state and UDim2.new(1, -14, 0, 2) or UDim2.fromOffset(2, 2),
-        }):Play()
-        if not state then
-            knob.BackgroundColor3 = DIMTEXT
-        end
-    end
-    render()
-    table.insert(rgbKnobs, {knob = knob, getState = function() return state end})
-
-    row.MouseButton1Click:Connect(function()
-        state = not state
-        render()
-        callback(state)
-    end)
-    if default then callback(true) end
-end
-
-local function addSlider(sec, text, min, max, default, callback)
-    local row = Instance.new("Frame")
-    row.BackgroundColor3 = ITEM
-    row.BorderSizePixel = 0
-    sec(row, 54)
-    Instance.new("UICorner", row).CornerRadius = UDim.new(0, 4)
-
-    local label = Instance.new("TextLabel")
-    label.BackgroundTransparency = 1
-    label.Position = UDim2.fromOffset(10, 0)
-    label.Size = UDim2.new(1, -20, 0, 22)
-    label.Text = text .. ": " .. tostring(default)
-    label.TextXAlignment = Enum.TextXAlignment.Left
-    label.TextColor3 = DIMTEXT
-    label.Font = Enum.Font.Gotham
-    label.TextSize = 13
-    label.Parent = row
-
-    local track = Instance.new("Frame")
-    track.Position = UDim2.fromOffset(10, 24)
-    track.Size = UDim2.new(1, -20, 0, 6)
-    track.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
-    track.Parent = row
-    Instance.new("UICorner", track).CornerRadius = UDim.new(1, 0)
-
-    local fill = Instance.new("Frame")
-    fill.Size = UDim2.fromScale((default - min) / (max - min), 1)
-    fill.BackgroundColor3 = ACCENT
-    fill.Parent = track
-    Instance.new("UICorner", fill).CornerRadius = UDim.new(1, 0)
-
-    local dragging = false
-    local function setFromX(x)
-        local rel = math.clamp((x - track.AbsolutePosition.X) / track.AbsoluteSize.X, 0, 1)
-        local val = math.floor(min + (max - min) * rel + 0.5)
-        fill.Size = UDim2.fromScale(rel, 1)
-        label.Text = text .. ": " .. val
-        callback(val)
-    end
-    track.InputBegan:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1 then
-            dragging = true
-            setFromX(input.Position.X)
-        end
-    end)
-    UserInput.InputChanged:Connect(function(input)
-        if dragging and input.UserInputType == Enum.UserInputType.MouseMovement then
-            setFromX(input.Position.X)
-        end
-    end)
-    UserInput.InputEnded:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1 then dragging = false end
-    end)
-end
-
-local function addKeybind(sec, text, defaultKey, callback)
-    local row = Instance.new("TextButton")
-    row.BackgroundColor3 = ITEM
-    row.BorderSizePixel = 0
-    row.Text = ""
-    row.AutoButtonColor = false
-    sec(row, 32)
-    Instance.new("UICorner", row).CornerRadius = UDim.new(0, 4)
-
-    local label = Instance.new("TextLabel")
-    label.BackgroundTransparency = 1
-    label.Position = UDim2.fromOffset(10, 0)
-    label.Size = UDim2.new(1, -100, 1, 0)
-    label.Text = text
-    label.TextXAlignment = Enum.TextXAlignment.Left
-    label.TextColor3 = DIMTEXT
-    label.Font = Enum.Font.Gotham
-    label.TextSize = 13
-    label.Parent = row
-
-    local btn = Instance.new("TextLabel")
-    btn.AnchorPoint = Vector2.new(1, 0.5)
-    btn.Position = UDim2.new(1, -10, 0.5, 0)
-    btn.Size = UDim2.fromOffset(80, 20)
-    btn.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
-    btn.Text = defaultKey.Name
-    btn.TextColor3 = TEXT
-    btn.Font = Enum.Font.Gotham
-    btn.TextSize = 12
-    btn.Parent = row
-    Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 4)
-
-    local listening = false
-    row.MouseButton1Click:Connect(function() listening = true; btn.Text = "..." end)
-    UserInput.InputBegan:Connect(function(input, processed)
-        if listening and input.KeyCode ~= Enum.KeyCode.Unknown then
-            listening = false
-            T.ToggleKey = input.KeyCode
-            btn.Text = input.KeyCode.Name
-            callback(input.KeyCode)
-        end
-    end)
-end
-
-----------------------------------------------------------------
--- REMOTE HOOK (combat capture + drop log + floor teleport logging)
+-- REMOTE HOOK (combat capture + drop log + floor detection)
 ----------------------------------------------------------------
 local RARITIES = {
     common = "Common", uncommon = "Uncommon", rare = "Rare", epic = "Epic",
     legendary = "Legendary", mythic = "Mythic", unique = "Unique", exotic = "Exotic",
-    uncommonly = nil,
+    tribute = "Tribute", uncommonly = nil,
+}
+local RARITY_COLORS = {
+    common = Color3.fromRGB(185, 185, 185),
+    uncommon = Color3.fromRGB(96, 200, 96),
+    rare = Color3.fromRGB(70, 155, 255),
+    epic = Color3.fromRGB(185, 100, 255),
+    legendary = Color3.fromRGB(255, 175, 40),
+    mythic = Color3.fromRGB(255, 90, 90),
+    unique = Color3.fromRGB(70, 220, 230),
+    exotic = Color3.fromRGB(255, 120, 205),
+    tribute = Color3.fromRGB(230, 220, 130),
+    ["?"] = Color3.fromRGB(150, 150, 150),
 }
 local NON_NAMES = { ["loot"] = true, ["drop"] = true, ["drops"] = true, ["item"] = true, ["items"] = true, ["reward"] = true }
 
 local lastDropSig, lastDropTime = "", 0
 local function recordDrop(name, rarity)
     if not name or name == "" then return end
-    -- dedupe: the same drop can be seen by multiple watchers within moments
     local sig = tostring(name) .. "|" .. tostring(rarity)
     local now = os.clock()
     if sig == lastDropSig and now - lastDropTime < 3 then return end
     lastDropSig, lastDropTime = sig, now
-    table.insert(dropLog, 1, {
-        time = os.date("%H:%M:%S"),
-        name = name,
-        rarity = rarity or "?",
-    })
+    table.insert(dropLog, 1, { time = os.date("%H:%M:%S"), name = name, rarity = rarity or "?" })
     if #dropLog > 100 then table.remove(dropLog) end
     if dropLogUI then dropLogUI() end
     print("[DropLog] " .. tostring(rarity) .. " - " .. tostring(name))
@@ -629,14 +348,12 @@ local function parseDropArgs(v, depth)
     if depth > 5 then return end
     local ty = typeof(v)
     if ty == "table" then
-        -- direct field style: {Name=..., Rarity=...} or {Item=..., Rarity=...}
         local name = v.Name or v.name or v.Item or v.item
         local rarity = v.Rarity or v.rarity
         if typeof(name) == "string" and typeof(rarity) == "string" then
             recordDrop(name, rarity)
             return
         end
-        -- array style: {"Loot", "Epic Sword", "Epic"} etc.
         local foundName, foundRarity
         for _, val in pairs(v) do
             if typeof(val) == "string" then
@@ -653,8 +370,6 @@ local function parseDropArgs(v, depth)
         if foundName and foundRarity then
             recordDrop(foundName, foundRarity)
         end
-    elseif ty == "Instance" then
-        if v:IsA("Tool") or v:IsA("ModuleScript") then return end
     end
 end
 
@@ -690,9 +405,6 @@ installRemoteHook = function()
         end
     end
 
-    -- outgoing (client -> server): combat capture + logging + floor teleport detection
-    -- NOTE: cache TeleportService OUTSIDE the hook - calling GetService inside a
-    -- namecall hook recurses infinitely (GetService is itself a namecall) and crashes
     local TeleportService = game:GetService("TeleportService")
     pcall(function()
         local old
@@ -704,7 +416,6 @@ installRemoteHook = function()
             end
             if m == "FireServer" or m == "InvokeServer" then
                 local args = table.pack(...)
-                -- auto-record floor IDs whenever the game teleports you between floors
                 if m == "InvokeServer" and self.Name == "Function"
                     and typeof(args[1]) == "string" and args[1] == "Teleport"
                     and type(args[2]) == "number" then
@@ -725,7 +436,6 @@ installRemoteHook = function()
                 end
             end
             local results = table.pack(old(self, ...))
-            -- log what InvokeServer RETURNS (drops may ride the Function remote)
             if T.RemoteLog and m == "InvokeServer" and self.Name == "Function" then
                 local parts = {}
                 for i = 1, results.n do
@@ -737,40 +447,13 @@ installRemoteHook = function()
         end))
     end)
 
-    -- GUI notification watcher: drops don't ride the remotes (verified by capture),
-    -- so watch new TextLabels in PlayerGui for rarity keywords
-    task.delay(2, function()
-        pcall(function()
-            local pg = LocalPlayer:WaitForChild("PlayerGui")
-            local lastText, lastTime = "", 0
-            pg.DescendantAdded:Connect(function(d)
-                if not (d:IsA("TextLabel") or d:IsA("TextButton")) then return end
-                local txt = d.Text
-                if type(txt) ~= "string" or #txt < 3 then return end
-                if T.RemoteLog then print("[GuiLog] " .. txt:sub(1, 150)) end
-                local low = txt:lower()
-                for r in pairs(RARITIES) do
-                    if low:find(r, 1, true) then
-                        local now = os.clock()
-                        if not (txt == lastText and now - lastTime < 1) then
-                            lastText, lastTime = txt, now
-                            recordDrop(txt, RARITIES[r])
-                        end
-                        break
-                    end
-                end
-            end)
-        end)
-    end)
-
-    -- incoming (server -> client): drop log detection (deferred 2s to rule out load-order crashes)
+    -- incoming (server -> client)
     task.delay(2, function()
     pcall(function()
         local ev = ReplicatedStorage:FindFirstChild("Event")
         if ev then
             ev.OnClientEvent:Connect(function(...)
                 local args = table.pack(...)
-                -- hits/sec meter: count Combat Hit events where WE are the attacker
                 if typeof(args[1]) == "string" and args[1] == "Graphics" and typeof(args[2]) == "table" then
                     local hit = args[2]
                     if hit[1] == "Combat Hit" and typeof(hit[2]) == "table"
@@ -797,317 +480,412 @@ installRemoteHook = function()
     end)
 end
 pcall(installRemoteHook)
-print("[v20] remote hook ok")
-
--- status readout
-local Status = Instance.new("TextLabel")
-Status.AnchorPoint = Vector2.new(1, 0)
-Status.Position = UDim2.new(1, -8, 0, 40)
-Status.Size = UDim2.fromOffset(420, 20)
-Status.BackgroundTransparency = 1
-Status.Text = "idle"
-Status.TextXAlignment = Enum.TextXAlignment.Right
-Status.TextColor3 = DIMTEXT
-Status.Font = Enum.Font.Gotham
-Status.TextSize = 12
-Status.Parent = Screen
-
--- watermark
-local Watermark = Instance.new("TextLabel")
-Watermark.AnchorPoint = Vector2.new(1, 1)
-Watermark.Position = UDim2.new(1, -8, 1, -8)
-Watermark.Size = UDim2.fromOffset(220, 24)
-Watermark.BackgroundColor3 = BACK
-Watermark.BackgroundTransparency = 0.2
-Watermark.Text = "  MajesticModz'z SB2 Hub <font color='#7e48e0'>| ON</font>"
-Watermark.RichText = true
-Watermark.TextXAlignment = Enum.TextXAlignment.Left
-Watermark.TextColor3 = DIMTEXT
-Watermark.Font = Enum.Font.Gotham
-Watermark.TextSize = 12
-Watermark.Parent = Screen
-Instance.new("UICorner", Watermark).CornerRadius = UDim.new(0, 4)
+print("[v21] remote hook ok")
 
 ----------------------------------------------------------------
--- BUILD THE HUB
+-- AUTO DISMANTLER (remote format from public SB2 scripts:
+-- Event:FireServer("Equipment", {"Dismantle", {item, ...}}))
 ----------------------------------------------------------------
-local main = newTab("Main")
+local dismantleEnabled = false
+local dismantleRar = { ["Common"] = true }
 
-local farmSec = newSection(main, "Kill Aura")
-addToggle(farmSec, "Kill Aura", false, function(v) T.KillAura = v; currentTarget = nil end)
-addToggle(farmSec, "Hover Farm (float above mobs)", false, function(v) T.HoverFarm = v end)
-addSlider(farmSec, "Hover Height", 5, 20, 9, function(v) T.HoverHeight = v end)
-addSlider(farmSec, "Attack Range", 5, 30, 14, function(v) T.AttackRange = v end)
-addSlider(farmSec, "Attack Rate (s)", 0.03, 0.5, 0.06, function(v) T.AttackRate = v end)
-addSlider(farmSec, "Hits Per Swing", 1, 10, 4, function(v) T.HitsPerSwing = v end)
-addToggle(farmSec, "Combo Cycle (faster kills)", true, function(v) T.ComboCycle = v; comboCounter = 0 end)
+local function getInventory()
+    local prof = ReplicatedStorage:FindFirstChild("Profiles")
+    prof = prof and prof:FindFirstChild(LocalPlayer.Name)
+    return prof and prof:FindFirstChild("Inventory")
+end
 
--- mob selector (refresh button lives OUTSIDE the rebuilt list so it can't destroy itself)
-local lootSec = newSection(main, "Mob Selector (this server)")
-local selectorButtons = {}
-local function refreshMobList()
-    for _, b in ipairs(selectorButtons) do b:Destroy() end
-    selectorButtons = {}
-    local info, order = collectMobInfo()
-    local all = Instance.new("TextButton")
-    all.BackgroundColor3 = T.TargetOnly == "" and ACCENT or ITEM
-    all.BorderSizePixel = 0
-    all.Text = "  All mobs (no filter)"
-    all.TextXAlignment = Enum.TextXAlignment.Left
-    all.TextColor3 = TEXT
-    all.Font = Enum.Font.Gotham
-    all.TextSize = 12
-    lootSec(all, 28)
-    Instance.new("UICorner", all).CornerRadius = UDim.new(0, 4)
-    all.MouseButton1Click:Connect(function()
-        T.TargetOnly = ""
-        currentTarget = nil
-        refreshMobList()
+local function itemRarity(item)
+    local r = item:FindFirstChild("Rarity")
+    if r and r.Value and r.Value ~= "" then return r.Value end
+    local db = ReplicatedStorage:FindFirstChild("Database")
+    local items = db and db:FindFirstChild("Items")
+    local t = items and items:FindFirstChild(item.Name)
+    if t then
+        local r2 = t:FindFirstChild("Rarity")
+        if r2 and r2.Value and r2.Value ~= "" then return r2.Value end
+    end
+    return nil
+end
+
+local function isEquippedItem(item)
+    if item:FindFirstChild("Equipped") then return true end
+    local char = LocalPlayer.Character
+    if char then
+        for _, t in ipairs(char:GetChildren()) do
+            if t:IsA("Tool") and t.Name == item.Name then return true end
+        end
+    end
+    local prof = ReplicatedStorage:FindFirstChild("Profiles")
+    prof = prof and prof:FindFirstChild(LocalPlayer.Name)
+    local eq = prof and prof:FindFirstChild("Equipped")
+    if eq and eq:FindFirstChild(item.Name) then return true end
+    return false
+end
+
+local function fireDismantle(items)
+    local ev = ReplicatedStorage:FindFirstChild("Event")
+    if ev then ev:FireServer("Equipment", {"Dismantle", items}) end
+end
+
+local dismantleConn = nil
+local function ensureDismantleWatcher()
+    if dismantleConn then return end
+    task.spawn(function()
+        local t0 = os.clock()
+        local inv
+        while os.clock() - t0 < 20 do
+            inv = getInventory()
+            if inv then break end
+            task.wait(0.5)
+        end
+        if not inv or Library.Unloaded then return end
+        dismantleConn = inv.ChildAdded:Connect(function(item)
+            task.delay(1, function()
+                if not dismantleEnabled or Library.Unloaded then return end
+                if not item.Parent then return end
+                if item:FindFirstChild("Count") then return end -- stackables (crystals etc)
+                if isEquippedItem(item) then return end
+                local r = itemRarity(item)
+                if r and dismantleRar[r] then
+                    fireDismantle({item})
+                    print("[Dismantler] " .. item.Name .. " (" .. r .. ")")
+                end
+            end)
+        end)
     end)
-    table.insert(selectorButtons, all)
-    for _, name in ipairs(order) do
-        local rec = info[name]
-        local dropText = ""
-        if rec.drops and #rec.drops > 0 then
-            local names = {}
-            for i = 1, math.min(#rec.drops, 3) do names[#names+1] = rec.drops[i] end
-            dropText = "  |  " .. table.concat(names, ", ")
-            if #rec.drops > 3 then dropText = dropText .. " +" .. (#rec.drops - 3) end
-        end
-        local diff = rec.difficulty and ("  [" .. rec.difficulty .. "]") or ""
-        local btn = Instance.new("TextButton")
-        btn.BackgroundColor3 = T.TargetOnly == name and ACCENT or ITEM
-        btn.BorderSizePixel = 0
-        btn.Text = "  " .. name .. diff .. dropText
-        btn.TextXAlignment = Enum.TextXAlignment.Left
-        btn.TextColor3 = TEXT
-        btn.Font = Enum.Font.Gotham
-        btn.TextSize = 12
-        btn.TextTruncate = Enum.TextTruncate.AtEnd
-        lootSec(btn, 28)
-        Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 4)
-        btn.MouseButton1Click:Connect(function()
-            -- clicking the selected mob again clears back to all mobs
-            if T.TargetOnly == name then
-                T.TargetOnly = ""
-            else
-                T.TargetOnly = name
-            end
-            currentTarget = nil
-            refreshMobList()
-        end)
-        table.insert(selectorButtons, btn)
-    end
-    if #order == 0 then
-        local none = Instance.new("TextLabel")
-        none.BackgroundTransparency = 1
-        none.Text = "  no mobs found yet - they may still be loading"
-        none.TextXAlignment = Enum.TextXAlignment.Left
-        none.TextColor3 = DIMTEXT
-        none.Font = Enum.Font.Gotham
-        none.TextSize = 12
-        lootSec(none, 20)
-        table.insert(selectorButtons, none)
-    end
 end
-do
-    local refresh = Instance.new("TextButton")
-    refresh.BackgroundColor3 = ITEM
-    refresh.BorderSizePixel = 0
-    refresh.Text = "  Refresh mob list"
-    refresh.TextXAlignment = Enum.TextXAlignment.Left
-    refresh.TextColor3 = TEXT
-    refresh.Font = Enum.Font.Gotham
-    refresh.TextSize = 12
-    lootSec(refresh, 28)
-    Instance.new("UICorner", refresh).CornerRadius = UDim.new(0, 4)
-    refresh.MouseButton1Click:Connect(refreshMobList)
-end
-refreshMobList()
 
--- TELEPORT TAB: bosses + map portals
-local tpTab = newTab("Teleport")
-local bossSec = newSection(tpTab, "Bosses & Mini Bosses (teleport to)")
-local bossButtons = {}
-local function refreshBossList()
-    for _, b in ipairs(bossButtons) do b:Destroy() end
-    bossButtons = {}
-    local info = collectMobInfo()
-    local entries = {}
-    for name, rec in pairs(info) do
-        if isBossRecord(rec, name) then
-            table.insert(entries, {name = name, hp = nil})
-        end
-    end
-    -- health for display
-    for _, m in ipairs(listMobs()) do
-        for _, e in ipairs(entries) do
-            if e.name == m.Name then e.hp = mobHealth(m) end
-        end
-    end
-    table.sort(entries, function(a, b) return (a.hp or 0) > (b.hp or 0) end)
-    local found = 0
-    for i, e in ipairs(entries) do
-        if i > 12 then break end
-        found = found + 1
-        local btn = Instance.new("TextButton")
-        btn.BackgroundColor3 = ITEM
-        btn.BorderSizePixel = 0
-        btn.Text = string.format("  Go to  %s  (%s hp)", e.name, tostring(e.hp))
-        btn.TextXAlignment = Enum.TextXAlignment.Left
-        btn.TextColor3 = TEXT
-        btn.Font = Enum.Font.Gotham
-        btn.TextSize = 12
-        btn.TextTruncate = Enum.TextTruncate.AtEnd
-        bossSec(btn, 28)
-        Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 4)
-        btn.MouseButton1Click:Connect(function()
-            for _, m in ipairs(listMobs()) do
-                if m.Name == e.name and m:FindFirstChild("HumanoidRootPart") then
-                    local char, hrp = getChar()
-                    if hrp then
-                        hrp.CFrame = CFrame.new(
-                            m.HumanoidRootPart.Position + Vector3.new(0, T.HoverHeight, 0),
-                            m.HumanoidRootPart.Position)
-                        T.TargetOnly = e.name
-                        currentTarget = nil
-                        refreshMobList()
-                    end
-                    return
-                end
-            end
-            Status.Text = "no live " .. e.name .. " found"
-        end)
-        table.insert(bossButtons, btn)
-    end
-    if found == 0 then
-        local none = Instance.new("TextLabel")
-        none.BackgroundTransparency = 1
-        none.Text = "  no mobs on this floor yet"
-        none.TextXAlignment = Enum.TextXAlignment.Left
-        none.TextColor3 = DIMTEXT
-        none.Font = Enum.Font.Gotham
-        none.TextSize = 12
-        bossSec(none, 20)
-        table.insert(bossButtons, none)
-    end
-end
-refreshBossList()
-
--- map portals: the game's TeleportSystem models (touch parts around the map)
-local portalSec = newSection(tpTab, "Portals on this floor")
-local portalButtons = {}
-local function refreshPortalList()
-    for _, b in ipairs(portalButtons) do b:Destroy() end
-    portalButtons = {}
-    local char, hrp = getChar()
-    local portals = {}
-    for _, d in ipairs(workspace:GetDescendants()) do
-        if d:IsA("Model") and d.Name == "TeleportSystem" then
-            local targetPart
-            for _, c in ipairs(d:GetChildren()) do
-                if c:IsA("BasePart") then
-                    -- prefer the part with the TeleportSound (the actual pad)
-                    if c:FindFirstChild("TeleportSound") then targetPart = c break end
-                    targetPart = targetPart or c
-                end
-            end
-            if targetPart then
-                table.insert(portals, {part = targetPart, label = "?"})
-            end
-        end
-    end
-    -- ASpawn markers are empty models with no position, so the nearest LIVING MOB
-    -- is the only positional landmark: label portals by the mob region they sit in
-    local labelCounts = {}
-    for _, p in ipairs(portals) do
-        local best, bestDist = nil, math.huge
-        for _, m in ipairs(listMobs()) do
-            local mHrp = m:FindFirstChild("HumanoidRootPart")
-            if mHrp then
-                local dist = (p.part.Position - mHrp.Position).Magnitude
-                if dist < bestDist then bestDist, best = dist, m.Name end
-            end
-        end
-        if best then
-            labelCounts[best] = (labelCounts[best] or 0) + 1
-            p.label = best .. " area"
-            if labelCounts[best] > 1 then p.label = p.label .. " #" .. labelCounts[best] end
-        else
-            p.label = "Unknown area"
-        end
-        p.dist = hrp and (p.part.Position - hrp.Position).Magnitude or 0
-    end
-    table.sort(portals, function(a, b) return a.dist < b.dist end)
-    if #portals == 0 then
-        local none = Instance.new("TextLabel")
-        none.BackgroundTransparency = 1
-        none.Text = "  no portals found on this floor"
-        none.TextXAlignment = Enum.TextXAlignment.Left
-        none.TextColor3 = DIMTEXT
-        none.Font = Enum.Font.Gotham
-        none.TextSize = 12
-        portalSec(none, 20)
-        table.insert(portalButtons, none)
+local function dismantleAllNow()
+    local inv = getInventory()
+    if not inv then
+        Library:Notify("Inventory not found yet - wait a few seconds")
         return
     end
-    for i, p in ipairs(portals) do
-        if i > 20 then break end
-        local btn = Instance.new("TextButton")
-        btn.BackgroundColor3 = ITEM
-        btn.BorderSizePixel = 0
-        btn.Text = string.format("  Go to portal near %s (%d studs)", p.label, p.dist)
-        btn.TextXAlignment = Enum.TextXAlignment.Left
-        btn.TextColor3 = TEXT
-        btn.Font = Enum.Font.Gotham
-        btn.TextSize = 12
-        btn.TextTruncate = Enum.TextTruncate.AtEnd
-        portalSec(btn, 28)
-        Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 4)
-        btn.MouseButton1Click:Connect(function()
-            local c2, h2 = getChar()
-            if h2 and p.part.Parent then
-                h2.CFrame = CFrame.new(p.part.Position + Vector3.new(0, 5, 0))
-                Status.Text = "teleported to portal near " .. p.label
-            end
-        end)
-        table.insert(portalButtons, btn)
+    local batch = {}
+    for _, item in ipairs(inv:GetChildren()) do
+        if not item:FindFirstChild("Count") and not isEquippedItem(item) then
+            local r = itemRarity(item)
+            if r and dismantleRar[r] then table.insert(batch, item) end
+        end
+    end
+    if #batch > 0 then
+        fireDismantle(batch)
+        Library:Notify("Dismantling " .. #batch .. " item(s)")
+        print("[Dismantler] bulk dismantle: " .. #batch .. " items")
+    else
+        Library:Notify("Nothing to dismantle (check rarity toggles)")
     end
 end
-refreshPortalList()
 
--- FLOOR TRAVEL: Function:InvokeServer("Teleport", placeId) - verified by capture
-local floorSec = newSection(tpTab, "Floor Travel")
-do
-    local cur = Instance.new("TextLabel")
-    cur.BackgroundTransparency = 1
-    cur.Text = "  current place: " .. game.PlaceId
-    cur.TextXAlignment = Enum.TextXAlignment.Left
-    cur.TextColor3 = DIMTEXT
-    cur.Font = Enum.Font.Gotham
-    cur.TextSize = 12
-    floorSec(cur, 20)
+----------------------------------------------------------------
+-- WINDOW
+----------------------------------------------------------------
+local Window = Library:CreateWindow({
+    Title = "MajesticModz'z SB2 Hub",
+    Center = true,
+    AutoShow = true,
+})
 
-    local spawnBtn = Instance.new("TextButton")
-    spawnBtn.BackgroundColor3 = ITEM
-    spawnBtn.BorderSizePixel = 0
-    spawnBtn.Text = "  Go to Spawn"
-    spawnBtn.TextXAlignment = Enum.TextXAlignment.Left
-    spawnBtn.TextColor3 = TEXT
-    spawnBtn.Font = Enum.Font.Gotham
-    spawnBtn.TextSize = 12
-    floorSec(spawnBtn, 28)
-    Instance.new("UICorner", spawnBtn).CornerRadius = UDim.new(0, 4)
-    spawnBtn.MouseButton1Click:Connect(function()
+local Tabs = {
+    Main = Window:AddTab("Main"),
+    Teleport = Window:AddTab("Teleport"),
+    Drops = Window:AddTab("Drop Log"),
+    UISettings = Window:AddTab("UI Settings"),
+}
+
+Library:SetWatermarkVisibility(true)
+Library:SetWatermark("MajesticModz'z SB2 Hub")
+Library:OnUnload(function()
+    print("[MajesticModz SB2 Hub] v21 unloaded")
+end)
+
+----------------------------------------------------------------
+-- MAIN TAB
+----------------------------------------------------------------
+local auraGroup = Tabs.Main:AddLeftGroupbox("Kill Aura")
+auraGroup:AddToggle("KillAura", {
+    Text = "Kill Aura",
+    Default = false,
+    Callback = function(v) T.KillAura = v; currentTarget = nil end,
+})
+auraGroup:AddToggle("HoverFarm", {
+    Text = "Hover Farm (float above mobs)",
+    Default = false,
+    Callback = function(v) T.HoverFarm = v end,
+})
+auraGroup:AddSlider("HoverHeight", {
+    Text = "Hover Height",
+    Default = 9, Min = 5, Max = 20, Rounding = 0, Suffix = " studs",
+    Callback = function(v) T.HoverHeight = v end,
+})
+auraGroup:AddSlider("AttackRange", {
+    Text = "Attack Range",
+    Default = 14, Min = 5, Max = 30, Rounding = 0, Suffix = " studs",
+    Callback = function(v) T.AttackRange = v end,
+})
+auraGroup:AddSlider("AttackRate", {
+    Text = "Attack Rate",
+    Default = 0.06, Min = 0.03, Max = 0.5, Rounding = 2, Suffix = "s",
+    Callback = function(v) T.AttackRate = v end,
+})
+auraGroup:AddSlider("HitsPerSwing", {
+    Text = "Hits Per Swing",
+    Default = 4, Min = 1, Max = 10, Rounding = 0,
+    Callback = function(v) T.HitsPerSwing = v end,
+})
+auraGroup:AddToggle("ComboCycle", {
+    Text = "Combo Cycle (faster kills)",
+    Default = true,
+    Callback = function(v) T.ComboCycle = v; comboCounter = 0 end,
+})
+
+local moveGroup = Tabs.Main:AddLeftGroupbox("Movement")
+moveGroup:AddSlider("WalkSpeed", {
+    Text = "Walk Speed",
+    Default = 16, Min = 16, Max = 100, Rounding = 0,
+    Callback = function(v)
+        T.WalkSpeed = v
+        local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+        if hum then hum.WalkSpeed = v end
+    end,
+})
+moveGroup:AddSlider("JumpPower", {
+    Text = "Jump Power",
+    Default = 50, Min = 50, Max = 200, Rounding = 0,
+    Callback = function(v)
+        T.JumpPower = v
+        local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+        if hum then hum.UseJumpPower = true; hum.JumpPower = v end
+    end,
+})
+
+local hotkeyGroup = Tabs.Main:AddLeftGroupbox("Hotkeys")
+hotkeyGroup:AddKeyPicker("MasterKey", {
+    Text = "Pause all",
+    Default = "F",
+    Mode = "Toggle",
+    Callback = function()
+        masterOn = not masterOn
+        print("[SB2] master " .. (masterOn and "resumed" or "paused"))
+    end,
+})
+
+-- MOB SELECTOR: three category dropdowns (regular / mini boss / boss)
+local selGroup = Tabs.Main:AddRightGroupbox("Mob Selector")
+
+local syncing = false
+local selectorDDs = {}   -- Main tab dropdowns
+local tpDDs = {}          -- Teleport tab dropdowns
+local lastLists = { Regular = "", Mini = "", Boss = "" }
+
+local function setTarget(name) -- "" = all mobs
+    T.TargetOnly = name
+    currentTarget = nil
+    syncing = true
+    for _, dd in ipairs(selectorDDs) do
+        local v = (name ~= "" and table.find(dd.Values, name)) and name or "All Mobs"
+        pcall(function() dd:SetValue(v) end)
+    end
+    for _, dd in ipairs(tpDDs) do
+        local v = (name ~= "" and table.find(dd.Values, name)) and name or "All Mobs"
+        pcall(function() dd:SetValue(v) end)
+    end
+    syncing = false
+end
+
+local function selectorCallback(v)
+    if syncing then return end
+    setTarget(v == "All Mobs" and "" or v)
+end
+
+for _, cat in ipairs({{"Regular", "Regular Mobs"}, {"Mini", "Mini Bosses"}, {"Boss", "Bosses"}}) do
+    local dd = selGroup:AddDropdown("Sel" .. cat[1], {
+        Text = cat[2],
+        Values = {"All Mobs"},
+        Default = "All Mobs",
+        Searchable = true,
+        MaxVisibleDropdownItems = 12,
+        Callback = selectorCallback,
+    })
+    table.insert(selectorDDs, dd)
+end
+selGroup:AddLabel("Selection filters Hover Farm's target. Kill Aura always hits everything in range.", true)
+
+-- AUTO DISMANTLER
+local dismantleGroup = Tabs.Main:AddRightGroupbox("Auto Dismantler")
+dismantleGroup:AddToggle("AutoDismantle", {
+    Text = "Auto Dismantle (new drops)",
+    Default = false,
+    Callback = function(v)
+        dismantleEnabled = v
+        if v then ensureDismantleWatcher() end
+    end,
+})
+dismantleGroup:AddButton("DismantleAllNow", {
+    Text = "Dismantle All Now",
+    Func = dismantleAllNow,
+})
+dismantleGroup:AddLabel("Toggles below pick which rarities get dismantled:", true)
+
+-- rarity toggles built from the game's own item database
+task.spawn(function()
+    local rarities = {}
+    local tries = 0
+    while #rarities == 0 and tries < 4 and not Library.Unloaded do
+        tries = tries + 1
+        pcall(function()
+            local db = ReplicatedStorage:FindFirstChild("Database")
+            local items = db and db:FindFirstChild("Items")
+            if items then
+                for _, t in ipairs(items:GetChildren()) do
+                    local r = t:FindFirstChild("Rarity")
+                    if r and r.Value and r.Value ~= "" and not rarities[r.Value] then
+                        rarities[r.Value] = true
+                        table.insert(rarities, r.Value)
+                    end
+                end
+            end
+        end)
+        if #rarities == 0 then task.wait(4) end
+    end
+    if #rarities == 0 then
+        rarities = {"Common", "Uncommon", "Rare", "Epic", "Legendary"}
+    end
+    table.sort(rarities)
+    for _, r in ipairs(rarities) do
+        dismantleGroup:AddToggle("Dismantle" .. r, {
+            Text = "Dismantle " .. r,
+            Default = (r == "Common"),
+            Callback = function(v) dismantleRar[r] = v end,
+        })
+    end
+end)
+
+----------------------------------------------------------------
+-- TELEPORT TAB
+----------------------------------------------------------------
+local tpMobGroup = Tabs.Teleport:AddLeftGroupbox("Teleport to Mob")
+local function teleportToMob(name)
+    if name == "All Mobs" or name == "" then return end
+    -- live mob first
+    for _, m in ipairs(listMobs()) do
+        if m.Name == name and m:FindFirstChild("HumanoidRootPart") then
+            local char, hrp = getChar()
+            if hrp then
+                streamAround(m.HumanoidRootPart.Position)
+                hrp.CFrame = CFrame.new(
+                    m.HumanoidRootPart.Position + Vector3.new(0, T.HoverHeight, 0),
+                    m.HumanoidRootPart.Position)
+                statusText = "teleported to " .. name
+                return true
+            end
+        end
+    end
+    -- fall back to the cached last-known position
+    local recs = mobCache[game.PlaceId]
+    local rec = recs and recs[name]
+    if rec and rec.pos and rec.pos.Magnitude > 0 then
+        local char, hrp = getChar()
+        if hrp then
+            streamAround(rec.pos)
+            hrp.CFrame = CFrame.new(rec.pos + Vector3.new(0, T.HoverHeight, 0))
+            Library:Notify("Teleported to " .. name .. " (last known spot)")
+            statusText = "teleported to " .. name .. " (cached)"
+            return true
+        end
+    end
+    Library:Notify("No position known for " .. name .. " yet")
+end
+
+local function tpCallback(v)
+    if syncing or v == "All Mobs" then return end
+    setTarget(v)
+    teleportToMob(v)
+end
+
+for _, cat in ipairs({{"Regular", "Regular Mobs"}, {"Mini", "Mini Bosses"}, {"Boss", "Bosses"}}) do
+    local dd = tpMobGroup:AddDropdown("TP" .. cat[1], {
+        Text = cat[2],
+        Values = {"All Mobs"},
+        Default = "All Mobs",
+        Searchable = true,
+        MaxVisibleDropdownItems = 12,
+        Callback = tpCallback,
+    })
+    table.insert(tpDDs, dd)
+end
+tpMobGroup:AddLabel("Picking a mob teleports to it (live spot, or its last known spot on this floor) and makes it the farm target.", true)
+
+-- PORTALS (cached + live; teleport lands BESIDE the pad so the game's
+-- own portal doesn't chain-teleport you around)
+local portalGroup = Tabs.Teleport:AddLeftGroupbox("Portals")
+local portalDD = portalGroup:AddDropdown("Portals", {
+    Text = "Portal",
+    Values = {},
+    Default = nil,
+    Searchable = true,
+    MaxVisibleDropdownItems = 10,
+    Callback = function(label)
+        local recs = portalCache[game.PlaceId]
+        local rec = recs and recs[label]
+        if rec then
+            local char, hrp = getChar()
+            if hrp then
+                streamAround(rec.pos)
+                -- offset sideways from the pad so we don't land ON it
+                local side = Vector3.new(rec.pos.Z, 0, -rec.pos.X)
+                if side.Magnitude > 0.01 then side = side.Unit * 9 else side = Vector3.new(9, 0, 0) end
+                hrp.CFrame = CFrame.new(rec.pos + side + Vector3.new(0, 4, 0))
+                statusText = "teleported to portal (" .. label .. ")"
+            end
+        end
+    end,
+})
+portalGroup:AddLabel("You land beside the pad, not on it, so the portal can't yank you around.", true)
+
+local floorGroup = Tabs.Teleport:AddRightGroupbox("Floor Travel")
+local floorDD = nil
+local floorLabelToId = {}
+local function travelToFloor(id)
+    local fn = ReplicatedStorage:FindFirstChild("Function")
+    if fn then
+        print("[SB2] teleporting to floor " .. id)
+        task.spawn(function() pcall(function() fn:InvokeServer("Teleport", id) end) end)
+    end
+end
+floorDD = floorGroup:AddDropdown("Floors", {
+    Text = "Floor",
+    Values = {},
+    Default = nil,
+    MaxVisibleDropdownItems = 14,
+    Callback = function(label)
+        local id = floorLabelToId[label]
+        if id then travelToFloor(id) end
+    end,
+})
+floorGroup:AddInput("PlaceIdInput", {
+    Text = "Go to place ID",
+    Default = "",
+    Numeric = true,
+    Finished = true,
+    Placeholder = "e.g. 2659143505",
+    Callback = function(txt)
+        local id = tonumber(txt)
+        if id then travelToFloor(id) end
+    end,
+})
+floorGroup:AddButton("GoToSpawn", {
+    Text = "Go to Spawn",
+    Func = function()
         local ev = ReplicatedStorage:FindFirstChild("Event")
         if ev then ev:FireServer("Checkpoints", {"TeleportToSpawn"}) end
-    end)
-end
-local floorButtons = {}
+    end,
+})
+local floorInfoLabel = floorGroup:AddLabel("")
 floorUI = function()
-    for _, b in ipairs(floorButtons) do b:Destroy() end
-    floorButtons = {}
-    -- ordered official floors first, then any extra discovered places
+    local labels = {}
+    floorLabelToId = {}
     local list = {}
     for _, f in ipairs(FLOOR_ORDER) do table.insert(list, f) end
     local inOrder = {}
@@ -1119,134 +897,71 @@ floorUI = function()
     table.sort(extras, function(a, b) return a.id < b.id end)
     for _, f in ipairs(extras) do table.insert(list, f) end
     for _, fl in ipairs(list) do
-        local id = fl.id
-        local btn = Instance.new("TextButton")
-        btn.BackgroundColor3 = id == game.PlaceId and ACCENT or ITEM
-        btn.BorderSizePixel = 0
-        btn.Text = "  " .. (floorNames[id] or fl.label) .. (id == game.PlaceId and "  (you are here)" or "")
-        btn.TextXAlignment = Enum.TextXAlignment.Left
-        btn.TextColor3 = TEXT
-        btn.Font = Enum.Font.Gotham
-        btn.TextSize = 12
-        floorSec(btn, 26)
-        Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 4)
-        btn.MouseButton1Click:Connect(function()
-            local fn = ReplicatedStorage:FindFirstChild("Function")
-            if fn then
-                print("[SB2] teleporting to floor " .. id)
-                task.spawn(function() pcall(function() fn:InvokeServer("Teleport", id) end) end)
-            end
-        end)
-        table.insert(floorButtons, btn)
+        local label = floorNames[fl.id] or fl.label
+        if fl.id == game.PlaceId then label = label .. " (you are here)" end
+        table.insert(labels, label)
+        floorLabelToId[label] = fl.id
     end
-    -- manual entry for IDs not yet discovered (rebuilt each redraw, so track it)
-    local row = Instance.new("Frame")
-    row.BackgroundColor3 = ITEM
-    row.BorderSizePixel = 0
-    floorSec(row, 54)
-    Instance.new("UICorner", row).CornerRadius = UDim.new(0, 4)
-    table.insert(floorButtons, row)
-    local lbl = Instance.new("TextLabel")
-    lbl.BackgroundTransparency = 1
-    lbl.Position = UDim2.fromOffset(10, 0)
-    lbl.Size = UDim2.new(1, -20, 0, 22)
-    lbl.Text = "Go to place ID (press Enter):"
-    lbl.TextXAlignment = Enum.TextXAlignment.Left
-    lbl.TextColor3 = DIMTEXT
-    lbl.Font = Enum.Font.Gotham
-    lbl.TextSize = 12
-    lbl.Parent = row
-    local box = Instance.new("TextBox")
-    box.Position = UDim2.fromOffset(10, 24)
-    box.Size = UDim2.new(1, -20, 0, 22)
-    box.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
-    box.PlaceholderText = "e.g. 2659143505"
-    box.Text = ""
-    box.TextColor3 = TEXT
-    box.Font = Enum.Font.Gotham
-    box.TextSize = 12
-    box.ClearTextOnFocus = false
-    box.Parent = row
-    Instance.new("UICorner", box).CornerRadius = UDim.new(0, 4)
-    box.FocusLost:Connect(function(enter)
-        if enter then
-            local id = tonumber(box.Text)
-            if id then
-                local fn = ReplicatedStorage:FindFirstChild("Function")
-                if fn then
-                    print("[SB2] teleporting to floor " .. id)
-                    task.spawn(function() pcall(function() fn:InvokeServer("Teleport", id) end) end)
-                end
-            end
-            box.Text = ""
-        end
-    end)
+    pcall(function() floorDD:SetValues(labels) end)
+    floorInfoLabel:SetText("Current place: " .. game.PlaceId .. " (" .. (floorNames[game.PlaceId] or "?") .. ")")
 end
 floorUI()
 
-local moveSec = newSection(main, "Movement")
-addSlider(moveSec, "Walk Speed", 16, 24, 16, function(v) T.WalkSpeed = v
-    local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
-    if hum then hum.WalkSpeed = v end
-end)
-addSlider(moveSec, "Jump Power", 50, 200, 50, function(v) T.JumpPower = v
-    local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
-    if hum then hum.UseJumpPower = true; hum.JumpPower = v end
-end)
-
--- Drop Log tab
-local dropTab = newTab("Drop Log")
-local dropSec = newSection(dropTab, "Drops this session")
-local dropEntries = {}
+----------------------------------------------------------------
+-- DROP LOG TAB (color-coded by rarity)
+----------------------------------------------------------------
+local dropGroup = Tabs.Drops:AddLeftGroupbox("Drops this session")
+local dropLabels = {}
+local dropLabelDefaultSize = nil
+local function getDropLabel(i)
+    if dropLabels[i] then return dropLabels[i] end
+    local l = dropGroup:AddLabel(" ")
+    if not dropLabelDefaultSize and l.TextLabel then
+        dropLabelDefaultSize = l.TextLabel.Size
+    end
+    dropLabels[i] = l
+    return l
+end
 dropLogUI = function()
-    for _, c in ipairs(dropEntries) do c:Destroy() end
-    dropEntries = {}
-    local count = Instance.new("TextLabel")
-    count.BackgroundTransparency = 1
-    count.Text = "  total: " .. #dropLog .. " drops"
-    count.TextXAlignment = Enum.TextXAlignment.Left
-    count.TextColor3 = ACCENT
-    count.Font = Enum.Font.GothamBold
-    count.TextSize = 12
-    dropSec(count, 20)
-    table.insert(dropEntries, count)
-    for i, e in ipairs(dropLog) do
-        if i > 60 then break end
-        local l = Instance.new("TextLabel")
-        l.BackgroundTransparency = 1
-        l.Text = string.format("  %s  [%s]  %s", e.time, e.rarity, e.name)
-        l.TextXAlignment = Enum.TextXAlignment.Left
-        l.TextColor3 = DIMTEXT
-        l.Font = Enum.Font.Gotham
-        l.TextSize = 12
-        dropSec(l, 18)
-        table.insert(dropEntries, l)
+    local total = math.min(#dropLog, 30) + 1
+    for i = 1, total do
+        local l = getDropLabel(i)
+        if l.TextLabel then
+            l.TextLabel.Size = dropLabelDefaultSize or UDim2.new(1, -4, 0, 14)
+        end
+        if i == 1 then
+            l:SetText("Total: " .. #dropLog .. " drops")
+        else
+            local e = dropLog[i - 1]
+            l:SetText(string.format("[%s] %s  (%s)", e.time, e.name, e.rarity))
+            if l.TextLabel then
+                l.TextLabel.TextColor3 = RARITY_COLORS[(e.rarity or "?"):lower()] or Color3.fromRGB(255, 255, 255)
+            end
+        end
+    end
+    -- collapse spare pool rows so they take no space
+    for i = total + 1, #dropLabels do
+        local l = dropLabels[i]
+        pcall(function()
+            l.TextLabel.Text = ""
+            l.TextLabel.Size = UDim2.new(1, -4, 0, 0)
+        end)
     end
 end
-do
-    local clear = Instance.new("TextButton")
-    clear.BackgroundColor3 = ITEM
-    clear.BorderSizePixel = 0
-    clear.Text = "  Clear log"
-    clear.TextXAlignment = Enum.TextXAlignment.Left
-    clear.TextColor3 = TEXT
-    clear.Font = Enum.Font.Gotham
-    clear.TextSize = 12
-    dropSec(clear, 26)
-    Instance.new("UICorner", clear).CornerRadius = UDim.new(0, 4)
-    clear.MouseButton1Click:Connect(function()
+dropGroup:AddButton("ClearDropLog", {
+    Text = "Clear log",
+    Func = function()
         dropLog = {}
         dropLogUI()
-    end)
-end
+    end,
+})
 dropLogUI()
 
 -- drop scanner: notifications often UPDATE an existing label's .Text instead of
--- creating a new one, so DescendantAdded never fires. Poll all visible labels
--- for rarity keywords instead - catches both new and updated text.
+-- creating a new one, so poll all visible labels for rarity keywords
 task.spawn(function()
-    local seen = {} -- text -> last-seen clock time
-    while Screen.Parent do
+    local seen = {}
+    while not Library.Unloaded do
         pcall(function()
             local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
             if pg then
@@ -1275,39 +990,212 @@ task.spawn(function()
     end
 end)
 
-local settings = newTab("Settings")
-local setSec = newSection(settings, "Hotkeys")
-addKeybind(setSec, "Pause All (master toggle)", T.ToggleKey, function(key) end)
-
-local themeSec = newSection(settings, "Theme")
-addToggle(themeSec, "RGB Animations", true, function(v) T.RGBOn = v end)
-addSlider(themeSec, "RGB Speed", 0.2, 5, 1.5, function(v) T.RGBSpeed = v end)
-
-local dbgSec = newSection(settings, "Debug")
-addToggle(dbgSec, "Remote Logger (prints to console)", false, function(v) T.RemoteLog = v end)
-
 ----------------------------------------------------------------
--- RGB LOOP
+-- UI SETTINGS TAB
 ----------------------------------------------------------------
-RunService.Heartbeat:Connect(function()
-    if T.RGBOn then
-        local hue = (tick() * T.RGBSpeed * 0.2) % 1
-        local c = Color3.fromHSV(hue, 0.75, 1)
-        local hex = string.format("#%02X%02X%02X",
-            math.floor(c.R * 255 + 0.5), math.floor(c.G * 255 + 0.5), math.floor(c.B * 255 + 0.5))
-        Title.Text = "<font color='" .. hex .. "'>MajesticModz'z SB2 Hub</font>"
-        for _, entry in ipairs(rgbKnobs) do
-            if entry.getState() then
-                entry.knob.BackgroundColor3 = c
-            end
+local menuGroup = Tabs.UISettings:AddLeftGroupbox("Menu")
+local menuKey = menuGroup:AddKeyPicker("MenuKeybind", {
+    Text = "Open / close menu",
+    Default = "RightShift",
+    Mode = "Toggle",
+    NoUI = true,
+})
+Library.ToggleKeybind = menuKey
+
+local debugGroup = Tabs.UISettings:AddLeftGroupbox("Debug")
+debugGroup:AddToggle("RemoteLog", {
+    Text = "Remote Logger (prints to console)",
+    Default = false,
+    Callback = function(v) T.RemoteLog = v end,
+})
+
+local themeGroup = Tabs.UISettings:AddLeftGroupbox("Theme")
+themeGroup:AddToggle("RGBAccent", {
+    Text = "Rainbow Accent",
+    Default = false,
+    Callback = function(v) T.RGBOn = v end,
+})
+themeGroup:AddSlider("RGBSpeed", {
+    Text = "Rainbow Speed",
+    Default = 1.5, Min = 0.2, Max = 5, Rounding = 1,
+    Callback = function(v) T.RGBSpeed = v end,
+})
+
+if okTM and ThemeManager then
+    pcall(function()
+        ThemeManager:SetLibrary(Library)
+        ThemeManager:SetFolder("MajesticModzSB2Hub")
+        ThemeManager:ApplyToTab(Tabs.UISettings)
+    end)
+end
+if okSM and SaveManager then
+    pcall(function()
+        SaveManager:SetLibrary(Library)
+        SaveManager:SetFolder("MajesticModzSB2Hub")
+        SaveManager:IgnoreThemeSettings()
+        SaveManager:SetIgnoreIndexes({ "MenuKeybind" })
+        SaveManager:BuildConfigSection(Tabs.UISettings)
+        SaveManager:LoadAutoloadConfig()
+    end)
+end
+
+-- rainbow accent loop (recolors Linoria's registry live)
+task.spawn(function()
+    while not Library.Unloaded do
+        if T.RGBOn then
+            local hue = (tick() * T.RGBSpeed * 0.15) % 1
+            local c = Color3.fromHSV(hue, 0.75, 1)
+            pcall(function()
+                Library.AccentColor = c
+                Library.AccentColorDark = Library:GetDarkerColor(c)
+                Library:UpdateColorsUsingRegistry()
+            end)
         end
+        task.wait(0.09)
+    end
+end)
+
+----------------------------------------------------------------
+-- MOB DATA REFRESH (live + cached -> dropdowns)
+----------------------------------------------------------------
+local function refreshMobData()
+    local pid = game.PlaceId
+    local cache = mobCache[pid] or {}
+    mobCache[pid] = cache
+
+    -- merge live mobs into the cache
+    for _, m in ipairs(listMobs()) do
+        local entity = m:FindFirstChild("Entity")
+        if entity and entity:FindFirstChild("Health") and not Players:GetPlayerFromCharacter(m) then
+            local rec = cache[m.Name]
+            if not rec then
+                rec = {hp = 0, pos = nil, diff = nil}
+                cache[m.Name] = rec
+            end
+            local diff = entity:FindFirstChild("Difficulty")
+            if diff and diff.Value ~= "" then rec.diff = diff.Value end
+            local h = mobHealth(m)
+            if h > (rec.hp or 0) then rec.hp = h end
+            local hrp = m:FindFirstChild("HumanoidRootPart")
+            if hrp and mobHealth(m) > 0 then rec.pos = hrp.Position end
+        end
+    end
+
+    -- classify: anything with a difficulty tag = Regular. Untagged
+    -- ("boss record") mobs rank by HP: top one = Boss, rest = Mini Boss.
+    local classMap = {}
+    local bossRecs = {}
+    for name, rec in pairs(cache) do
+        if not rec.diff then table.insert(bossRecs, {name = name, hp = rec.hp or 0}) end
+    end
+    local hasNamedBoss = false
+    for _, b in ipairs(bossRecs) do
+        if b.name:lower():find("boss", 1, true) then
+            classMap[b.name] = "Boss"
+            hasNamedBoss = true
+        end
+    end
+    local rest = {}
+    for _, b in ipairs(bossRecs) do
+        if not classMap[b.name] then table.insert(rest, b) end
+    end
+    table.sort(rest, function(a, b) return a.hp > b.hp end)
+    if hasNamedBoss then
+        for _, b in ipairs(rest) do classMap[b.name] = "Mini" end
     else
-        Title.Text = "MajesticModz'z SB2 Hub"
-        for _, entry in ipairs(rgbKnobs) do
-            if entry.getState() then
-                entry.knob.BackgroundColor3 = ACCENT
+        if #rest > 0 then classMap[rest[1].name] = "Boss" end
+        for i = 2, #rest do classMap[rest[i].name] = "Mini" end
+    end
+
+    -- build the three category lists
+    local lists = { Regular = {"All Mobs"}, Mini = {"All Mobs"}, Boss = {"All Mobs"} }
+    for name, rec in pairs(cache) do
+        local cls = classMap[name] or (rec.diff and "Regular" or "Mini")
+        if cls == "Boss" then
+            table.insert(lists.Boss, name)
+        elseif cls == "Mini" then
+            table.insert(lists.Mini, name)
+        else
+            table.insert(lists.Regular, name)
+        end
+    end
+    for _, k in ipairs({"Regular", "Mini", "Boss"}) do
+        local body = {}
+        for i = 2, #lists[k] do table.insert(body, lists[k][i]) end
+        table.sort(body)
+        for i, v in ipairs(body) do lists[k][i + 1] = v end
+    end
+    saveMobCache()
+
+    -- push to dropdowns only when the contents actually changed
+    -- (selectorDDs / tpDDs are created in order: 1=Regular, 2=Mini, 3=Boss)
+    local catIndex = { Regular = 1, Mini = 2, Boss = 3 }
+    for k, idx in pairs(catIndex) do
+        local joined = table.concat(lists[k], "\1")
+        if joined ~= lastLists[k] then
+            lastLists[k] = joined
+            pcall(function() selectorDDs[idx]:SetValues(lists[k]) end)
+            pcall(function() tpDDs[idx]:SetValues(lists[k]) end)
+        end
+    end
+end
+
+-- portals: merge live scan into the cache, rebuild dropdown
+local function refreshPortalData()
+    local pid = game.PlaceId
+    local cache = portalCache[pid] or {}
+    portalCache[pid] = cache
+    local counts = {}
+    for _, d in ipairs(workspace:GetDescendants()) do
+        if d:IsA("Model") and d.Name == "TeleportSystem" then
+            local targetPart
+            for _, c in ipairs(d:GetChildren()) do
+                if c:IsA("BasePart") then
+                    if c:FindFirstChild("TeleportSound") then targetPart = c break end
+                    targetPart = targetPart or c
+                end
+            end
+            if targetPart then
+                local label
+                local best, bestDist = nil, math.huge
+                for _, m in ipairs(listMobs()) do
+                    local mHrp = m:FindFirstChild("HumanoidRootPart")
+                    if mHrp then
+                        local dist = (targetPart.Position - mHrp.Position).Magnitude
+                        if dist < bestDist then bestDist, best = dist, m.Name end
+                    end
+                end
+                if best then
+                    counts[best] = (counts[best] or 0) + 1
+                    label = best .. " area"
+                    if counts[best] > 1 then label = label .. " #" .. counts[best] end
+                else
+                    label = "Unknown area"
+                end
+                cache[label] = cache[label] or {pos = targetPart.Position}
+                cache[label].pos = targetPart.Position
             end
         end
+    end
+    savePortalCache()
+    local labels = {}
+    for label in pairs(cache) do table.insert(labels, label) end
+    table.sort(labels)
+    pcall(function() portalDD:SetValues(labels) end)
+end
+
+-- initial + periodic refresh (mobs stream in after load)
+task.spawn(function()
+    task.wait(3)
+    pcall(refreshMobData)
+    pcall(refreshPortalData)
+    task.wait(5)
+    pcall(refreshMobData)
+    while not Library.Unloaded do
+        task.wait(15)
+        pcall(refreshMobData)
+        pcall(refreshPortalData)
+        if floorUI then pcall(floorUI) end
     end
 end)
 
@@ -1319,16 +1207,6 @@ LocalPlayer.CharacterAdded:Connect(function(char)
     hum.WalkSpeed = T.WalkSpeed
     hum.UseJumpPower = true
     hum.JumpPower = T.JumpPower
-end)
-
-UserInput.InputBegan:Connect(function(input, processed)
-    if processed then return end
-    if input.KeyCode == T.ToggleKey then
-        masterOn = not masterOn
-        Watermark.Text = masterOn
-            and "  MajesticModz'z SB2 Hub <font color='#7e48e0'>| ON</font>"
-            or  "  MajesticModz'z SB2 Hub <font color='#7e48e0'>| PAUSED</font>"
-    end
 end)
 
 -- hover
@@ -1345,24 +1223,12 @@ RunService.Heartbeat:Connect(function()
             hrp.AssemblyLinearVelocity = Vector3.zero
         end
     end)
-    if not ok then Status.Text = "hover err: " .. tostring(err):sub(1, 60) end
-end)
-
--- auto-refresh mob + boss lists periodically (mobs stream in after load)
-task.spawn(function()
-    while Screen.Parent do
-        task.wait(15)
-        if Screen.Parent then
-            pcall(refreshMobList)
-            pcall(refreshBossList)
-            pcall(refreshPortalList)
-        end
-    end
+    if not ok then statusText = "hover err: " .. tostring(err):sub(1, 60) end
 end)
 
 -- attacks: hits ALL mobs in range, not just the nearest one
 task.spawn(function()
-    while Screen.Parent do
+    while not Library.Unloaded do
         local ok, err = pcall(function()
             if masterOn then
                 local char, hrp = getChar()
@@ -1375,7 +1241,7 @@ task.spawn(function()
                     end
                     if T.KillAura then
                         if not lastCombatPayload then trySelfArm() end
-                        local mobs = findMobs(hrp.Position, false) -- aura ignores mob selection
+                        local mobs = findMobs(hrp.Position, false)
                         local hitCount = 0
                         for _, m in ipairs(mobs) do
                             if m.dist <= T.AttackRange then
@@ -1391,32 +1257,39 @@ task.spawn(function()
                             end
                         end
                         if hitCount > 0 then
-                            -- trim hits older than 5s for the hits/sec meter
                             local now = os.clock()
                             while #recentHits > 0 and now - recentHits[1] > 5 do table.remove(recentHits, 1) end
-                            Status.Text = string.format("attacking %d mob(s) x%d | %.1f hits/sec registered",
+                            statusText = string.format("attacking %d mob(s) x%d | %.1f hits/sec registered",
                                 hitCount, T.HitsPerSwing, #recentHits / 5)
                         else
                             local t = mobs[1]
-                            Status.Text = t and string.format("nearest %s at %.0fst (out of range)",
+                            statusText = t and string.format("nearest %s at %.0fst (out of range)",
                                 t.model.Name, t.dist) or "no mobs on this floor"
                         end
                     else
                         local t = pickTarget(hrp)
-                        Status.Text = t and string.format("tracking %s (%d hp) - aura off",
+                        statusText = t and string.format("tracking %s (%d hp) - aura off",
                             t.model.Name, mobHealth(t.model)) or "no mobs in range"
                     end
                 end
             else
-                Status.Text = "paused (F)"
+                statusText = "paused (check Hotkeys)"
             end
         end)
         if not ok then
-            Status.Text = "err: " .. tostring(err):sub(1, 60)
+            statusText = "err: " .. tostring(err):sub(1, 60)
             print("[SB2] loop error: " .. tostring(err))
         end
         task.wait(T.AttackRate + math.random() * 0.02)
     end
 end)
 
-print("[MajesticModz SB2 Hub] v20 loaded OK - combo cycle, broad boss scan, drop parse v2.")
+-- watermark / status readout
+task.spawn(function()
+    while not Library.Unloaded do
+        Library:SetWatermark("MajesticModz'z SB2 Hub | " .. (masterOn and statusText or "PAUSED"))
+        task.wait(0.4)
+    end
+end)
+
+print("[MajesticModz SB2 Hub] v21 (Linoria UI) loaded OK - dropdowns, mob cache, dismantler, colored drop log.")
