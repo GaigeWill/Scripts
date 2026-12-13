@@ -1,8 +1,8 @@
--- MajesticModz'z SB2 Hub - v37 (Linoria UI)
+-- MajesticModz'z SB2 Hub - v38 (Linoria UI)
 -- Repo: https://github.com/GaigeWill/Scripts
 -- UI: LinoriaLib by violin-suzutsuki/mstudio45 (https://github.com/mstudio45/LinoriaLib)
 
-print("[MajesticModz SB2 Hub] v37 (Linoria UI) starting...")
+print("[MajesticModz SB2 Hub] v38 (Linoria UI) starting...")
 
 local Players = game:GetService("Players")
 local UserInput = game:GetService("UserInputService")
@@ -645,7 +645,7 @@ installRemoteHook = function()
     end)
 end
 pcall(installRemoteHook)
-print("[v37] remote hook ok")
+print("[v38] remote hook ok")
 
 ----------------------------------------------------------------
 -- AUTO DISMANTLER (remote format from public SB2 scripts:
@@ -1236,6 +1236,41 @@ local function findActiveDoor(doors)
     return nil
 end
 
+-- the event ARROW: an in-world indicator pointing at the next door. Found
+-- once by name, then tracked live (position updates without rescanning).
+local arrowInst = nil
+local function getArrow()
+    if arrowInst and arrowInst.Parent then return arrowInst end
+    arrowInst = nil
+    pcall(function()
+        for _, d in ipairs(workspace:GetDescendants()) do
+            if d.Name:lower():find("arrow") then
+                if d:IsA("BasePart") or d:IsA("BillboardGui") or d:IsA("Attachment") then
+                    arrowInst = d
+                    break
+                end
+            end
+        end
+    end)
+    return arrowInst
+end
+local function arrowTargetPos()
+    local a = getArrow()
+    if not a then return nil end
+    if a:IsA("BasePart") then
+        return a.Position
+    elseif a:IsA("Attachment") then
+        return a.WorldPosition
+    elseif a:IsA("BillboardGui") then
+        local ad = a.Adornee
+        if ad then
+            if ad:IsA("BasePart") then return ad.Position end
+            if ad:IsA("Model") then return ad:GetPivot().Position end
+        end
+    end
+    return nil
+end
+
 local autoKnock = false
 local doorCountLabel = nil
 local candyLabel = nil
@@ -1333,10 +1368,9 @@ task.spawn(function()
     end)
 end)
 
--- auto knock loop: ride the game's own next-door state. Knock the ACTIVE
--- door (enabled prompt / highlighted model), then poll fast for the next one
--- to activate and teleport the instant it does - the arrow animation never
--- gates us. Falls back to a sequential sweep if no active marker exists.
+-- auto knock loop: FOLLOW THE ARROW first (it always points at the live next
+-- door, even ones our door scan can't see through streaming). Fall back to
+-- active-door tracking, then a sequential sweep.
 local function knockRec(rec, hrp)
     hrp.CFrame = CFrame.new(rec.pos + Vector3.new(0, 4, 0))
     local knocked = false
@@ -1349,52 +1383,82 @@ local function knockRec(rec, hrp)
     end
 end
 
+local function knockAt(pos, hrp)
+    hrp.CFrame = CFrame.new(pos + Vector3.new(0, 4, 0))
+    -- use a prompt from the door cache if one is near this spot
+    local best, bd = nil, 25
+    for _, rec in ipairs(doorCache) do
+        local d = (rec.pos - pos).Magnitude
+        if d < bd then best, bd = rec, d end
+    end
+    local knocked = false
+    if best and best.prompt and fireproximityprompt then
+        knocked = pcall(fireproximityprompt, best.prompt)
+    end
+    if not knocked then
+        local r = getTrickRemote()
+        if r then r:FireServer("Knock") end
+    end
+end
+
 task.spawn(function()
     while not Library.Unloaded do
         task.wait(0.4)
         if autoKnock then
-            local doors = findDoors(false)
-            if #doors == 0 then
-                statusText = "event: no doors found (scan in Arcadia)"
-                task.wait(3)
-            else
-                local active = findActiveDoor(doors)
-                if active then
-                    -- active-door mode: knock it, then poll for the next
-                    local char, hrp = getChar()
-                    local waited = 0
-                    while not hrp and autoKnock and waited < 20 do
-                        task.wait(0.5)
-                        waited = waited + 0.5
-                        char, hrp = getChar()
-                    end
-                    if autoKnock and hrp then
-                        knockRec(active, hrp)
-                        statusText = "event: knocked active door"
-                        local t0 = os.clock()
-                        while autoKnock and os.clock() - t0 < 6 do
-                            task.wait(0.12)
-                            local nxt = findActiveDoor(doors)
-                            if nxt and nxt ~= active then break end
-                        end
+            local char, hrp = getChar()
+            local waited = 0
+            while not hrp and autoKnock and waited < 20 do
+                task.wait(0.5)
+                waited = waited + 0.5
+                char, hrp = getChar()
+            end
+            if autoKnock and hrp then
+                -- mode 1: follow the arrow (points at the live next door)
+                local apos = arrowTargetPos()
+                if apos then
+                    knockAt(apos, hrp)
+                    statusText = "event: following the arrow"
+                    local t0 = os.clock()
+                    while autoKnock and os.clock() - t0 < 8 do
+                        task.wait(0.15)
+                        local np = arrowTargetPos()
+                        if np and (np - apos).Magnitude > 8 then break end
                     end
                 else
-                    -- fallback: sequential sweep (no active marker detected)
-                    for i, rec in ipairs(doors) do
-                        if not autoKnock then break end
-                        local char, hrp = getChar()
-                        local waited = 0
-                        while not hrp and autoKnock and waited < 20 do
-                            task.wait(0.5)
-                            waited = waited + 0.5
-                            char, hrp = getChar()
+                    local doors = findDoors(false)
+                    if #doors == 0 then
+                        statusText = "event: no doors/arrow found"
+                        task.wait(3)
+                    else
+                        local active = findActiveDoor(doors)
+                        if active then
+                            knockRec(active, hrp)
+                            statusText = "event: knocked active door"
+                            local t0 = os.clock()
+                            while autoKnock and os.clock() - t0 < 8 do
+                                task.wait(0.15)
+                                local nxt = findActiveDoor(doors)
+                                if nxt and (nxt ~= active or os.clock() - t0 > 2) then break end
+                            end
+                        else
+                            -- fallback: sequential sweep
+                            for i, rec in ipairs(doors) do
+                                if not autoKnock then break end
+                                local c2, h2 = getChar()
+                                local w2 = 0
+                                while not h2 and autoKnock and w2 < 20 do
+                                    task.wait(0.5)
+                                    w2 = w2 + 0.5
+                                    c2, h2 = getChar()
+                                end
+                                if not autoKnock or not h2 then break end
+                                knockRec(rec, h2)
+                                statusText = "event: knocking door " .. i .. "/" .. #doors
+                                task.wait(0.8)
+                            end
+                            if autoKnock then task.wait(2) end
                         end
-                        if not autoKnock or not hrp then break end
-                        knockRec(rec, hrp)
-                        statusText = "event: knocking door " .. i .. "/" .. #doors
-                        task.wait(0.8)
                     end
-                    if autoKnock then task.wait(2) end
                 end
             end
         end
@@ -2224,4 +2288,4 @@ task.spawn(function()
     end
 end)
 
-print("[MajesticModz SB2 Hub] v37 (Linoria UI) loaded OK - remote knock test + candy spam.")
+print("[MajesticModz SB2 Hub] v38 (Linoria UI) loaded OK - arrow-following knock mode.")
