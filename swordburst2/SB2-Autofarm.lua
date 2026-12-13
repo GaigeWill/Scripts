@@ -1,8 +1,8 @@
--- MajesticModz'z SB2 Hub - v33 (Linoria UI)
+-- MajesticModz'z SB2 Hub - v34 (Linoria UI)
 -- Repo: https://github.com/GaigeWill/Scripts
 -- UI: LinoriaLib by violin-suzutsuki/mstudio45 (https://github.com/mstudio45/LinoriaLib)
 
-print("[MajesticModz SB2 Hub] v33 (Linoria UI) starting...")
+print("[MajesticModz SB2 Hub] v34 (Linoria UI) starting...")
 
 local Players = game:GetService("Players")
 local UserInput = game:GetService("UserInputService")
@@ -645,7 +645,7 @@ installRemoteHook = function()
     end)
 end
 pcall(installRemoteHook)
-print("[v33] remote hook ok")
+print("[v34] remote hook ok")
 
 ----------------------------------------------------------------
 -- AUTO DISMANTLER (remote format from public SB2 scripts:
@@ -1351,6 +1351,46 @@ shopGroup:AddButton({
 })
 shopGroup:AddLabel("Captured remote: Shop {BuyItem, folder, item}. Auto-buy loop once costs/currency are confirmed.", true)
 
+-- AUTO VEL FARM: knock for candy -> buy Vel Crystals -> UseItem them (1M vel each)
+local autoVel = false
+shopGroup:AddToggle("AutoVelFarm", {
+    Text = "Auto Vel Farm (buy + use crystals)",
+    Default = false,
+    Callback = function(v) autoVel = v end,
+})
+task.spawn(function()
+    while not Library.Unloaded do
+        task.wait(3)
+        if autoVel then
+            pcall(function()
+                local fn = ReplicatedStorage:FindFirstChild("Function")
+                if not fn then return end
+                -- use every Vel Crystal currently in the inventory
+                local inv = getInventory()
+                if inv then
+                    for _, it in ipairs(inv:GetChildren()) do
+                        if it.Name == "Vel Crystal" then
+                            task.spawn(function()
+                                local ok, res = pcall(function() return fn:InvokeServer("Equipment", {"UseItem", it, 1}) end)
+                                print("[Event] used Vel Crystal -> ok=" .. tostring(ok) .. " res=" .. tostring(res))
+                            end)
+                        end
+                    end
+                end
+                -- and buy one more if the shop has them
+                if next(shopItemMap) == nil then scanShops() end
+                local rec = shopItemMap["Vel Crystal"]
+                if rec then
+                    task.spawn(function()
+                        local ok, res = pcall(function() return fn:InvokeServer("Shop", {"BuyItem", rec.folder, rec.item}) end)
+                        if ok and res == true then print("[Event] auto-bought Vel Crystal") end
+                    end)
+                end
+            end)
+        end
+    end
+end)
+
 ----------------------------------------------------------------
 -- UPGRADER TAB
 -- captured payload: Event:FireServer("Equipment", {"Upgrade", item, 4, 0})
@@ -1431,7 +1471,93 @@ upgCountLabel = upgGroup:AddLabel("Upgrades completed: 0")
 upgGroup:AddLabel("Works from any floor - replays the blacksmith upgrade remote. Crystals are consumed as normal, so watch your stock.", true)
 task.delay(3, refreshUpgradeItems)
 
--- count server-confirmed upgrades
+-- EXPLOIT LAB: race-condition experiments against the Equipment remote.
+-- Theory: the server validates "item exists" per request; concurrent invokes
+-- sent before the first response lands may all pass validation (classic dupe).
+local labGroup = Tabs.Upgrader:AddRightGroupbox("Exploit Lab")
+local labDD = nil
+local function labRefresh()
+    local names = {}
+    local inv = getInventory()
+    if inv then
+        for _, it in ipairs(inv:GetChildren()) do
+            if not table.find(names, it.Name) then table.insert(names, it.Name) end
+        end
+    end
+    table.sort(names)
+    if labDD then pcall(function() labDD:SetValues(names) end) end
+    return names
+end
+local function labItem()
+    local name = labDD and labDD.Value
+    if not name or name == "" then return nil end
+    local inv = getInventory()
+    if not inv then return nil end
+    for _, it in ipairs(inv:GetChildren()) do
+        if it.Name == name then return it end
+    end
+    return nil
+end
+local function fireEquipment(payload)
+    local fn = ReplicatedStorage:FindFirstChild("Function")
+    if not fn then return false, "no Function" end
+    return pcall(function() return fn:InvokeServer("Equipment", payload) end)
+end
+labDD = labGroup:AddDropdown("LabItemDD", {
+    Text = "Lab item (test junk!)",
+    Values = {},
+    Searchable = true,
+    MaxVisibleDropdownItems = 12,
+    Callback = function(v) end,
+})
+labGroup:AddButton({ Text = "Refresh lab items", Func = labRefresh })
+labGroup:AddButton({
+    Text = "Race: UseItem x3 (same item)",
+    Func = function()
+        local it = labItem()
+        if not it then Library:Notify("Pick a lab item first") return end
+        print("[Lab] UseItem x3 race on " .. it.Name)
+        for i = 1, 3 do
+            task.spawn(function()
+                local ok, res = fireEquipment({"UseItem", it, 1})
+                print("[Lab] race UseItem #" .. i .. " -> ok=" .. tostring(ok) .. " res=" .. tostring(res))
+            end)
+        end
+    end,
+})
+labGroup:AddButton({
+    Text = "Race: UseItem + Dismantle",
+    Func = function()
+        local it = labItem()
+        if not it then Library:Notify("Pick a lab item first") return end
+        print("[Lab] UseItem+Dismantle race on " .. it.Name)
+        task.spawn(function()
+            local ok, res = fireEquipment({"UseItem", it, 1})
+            print("[Lab] race UseItem -> ok=" .. tostring(ok) .. " res=" .. tostring(res))
+        end)
+        task.spawn(function()
+            local ok, res = fireEquipment({"Dismantle", {it}})
+            print("[Lab] race Dismantle -> ok=" .. tostring(ok) .. " res=" .. tostring(res))
+        end)
+    end,
+})
+labGroup:AddButton({
+    Text = "Race: Upgrade + Dismantle",
+    Func = function()
+        local it = labItem()
+        if not it then Library:Notify("Pick a lab item first") return end
+        print("[Lab] Upgrade+Dismantle race on " .. it.Name)
+        task.spawn(function()
+            local ok, res = fireEquipment({"Upgrade", it, 4, 0})
+            print("[Lab] race Upgrade -> ok=" .. tostring(ok) .. " res=" .. tostring(res))
+        end)
+        task.spawn(function()
+            local ok, res = fireEquipment({"Dismantle", {it}})
+            print("[Lab] race Dismantle -> ok=" .. tostring(ok) .. " res=" .. tostring(res))
+        end)
+    end,
+})
+labGroup:AddLabel("Each button fires concurrent Equipment invokes on one item to probe server-side race conditions. Test with cheap items; if a result doubles your vel/crystals, we found a dupe vector.", true)
 task.spawn(function()
     local ev = ReplicatedStorage:WaitForChild("Event", 10)
     if not ev then return end
@@ -1995,4 +2121,4 @@ task.spawn(function()
     end
 end)
 
-print("[MajesticModz SB2 Hub] v33 (Linoria UI) loaded OK - event tab: auto knock, candy counter, event shop.")
+print("[MajesticModz SB2 Hub] v34 (Linoria UI) loaded OK - auto vel farm + exploit lab.")
