@@ -678,4 +678,4 @@ task.spawn(function()
     end
 end)
 
-print("[SB2 Autofarm] v5 loaded - hover farm edition. If this says v5, you are on the new build.")
+print("[SB2 Autofarm] v6 loaded - deep remote logger. Console MUST say v6 or you are on a stale build.")
