@@ -535,19 +535,44 @@ local remoteHooked = false
 installRemoteHook = function()
     if remoteHooked then return end
     remoteHooked = true
+
+    -- serialize any value (tables, Instances, Vector3s) so we can see full payloads
+    local function ser(v, depth)
+        depth = depth or 0
+        if depth > 4 then return "..." end
+        local ty = typeof(v)
+        if ty == "table" then
+            local parts = {}
+            for k, val in pairs(v) do
+                parts[#parts+1] = tostring(k) .. "=" .. ser(val, depth + 1)
+            end
+            return "{" .. table.concat(parts, ", ") .. "}"
+        elseif ty == "Instance" then
+            return v.Name .. "(" .. v.ClassName .. ")"
+        elseif ty == "Vector3" then
+            return string.format("V3(%.1f,%.1f,%.1f)", v.X, v.Y, v.Z)
+        elseif ty == "CFrame" then
+            return "CF(" .. ser(v.Position, depth + 1) .. ")"
+        else
+            return tostring(v)
+        end
+    end
+
     pcall(function()
         local old
         old = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
             if T.RemoteLog then
                 local m = getnamecallmethod()
-                if m == "FireServer" or m == "InvokeServer" then
+                if (m == "FireServer" or m == "InvokeServer") and self.Name ~= "Function" then
                     local args = table.pack(...)
-                    local parts = {}
-                    for i = 1, args.n do
-                        local v = args[i]
-                        parts[i] = typeof(v) == "Instance" and v.Name or tostring(v)
+                    -- skip background noise (SpawnableTriggers polls every 5s)
+                    if not (typeof(args[1]) == "string" and args[1] == "SpawnableTriggers") then
+                        local parts = {}
+                        for i = 1, args.n do
+                            parts[i] = ser(args[i])
+                        end
+                        print("[RemoteLog] " .. self.Name .. ": " .. table.concat(parts, " | "))
                     end
-                    print("[RemoteLog] " .. self.Name .. "(" .. table.concat(parts, ", ") .. ")")
                 end
             end
             return old(self, ...)
