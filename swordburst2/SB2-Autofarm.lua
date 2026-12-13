@@ -1,8 +1,8 @@
--- MajesticModz'z SB2 Hub - v31 (Linoria UI)
+-- MajesticModz'z SB2 Hub - v32 (Linoria UI)
 -- Repo: https://github.com/GaigeWill/Scripts
 -- UI: LinoriaLib by violin-suzutsuki/mstudio45 (https://github.com/mstudio45/LinoriaLib)
 
-print("[MajesticModz SB2 Hub] v31 (Linoria UI) starting...")
+print("[MajesticModz SB2 Hub] v32 (Linoria UI) starting...")
 
 local Players = game:GetService("Players")
 local UserInput = game:GetService("UserInputService")
@@ -42,6 +42,7 @@ local T = {
     JumpPower = 50,
     ToggleKey = Enum.KeyCode.F,
     RemoteLog = false,
+    QuietLog = true,    -- hide mob walk/combat spam in the remote log
     RGBOn = true,
     RGBSpeed = 1.5,
 }
@@ -623,11 +624,20 @@ installRemoteHook = function()
                     end
                 end
                 if T.RemoteLog then
-                    local parts = {}
-                    for i = 1, args.n do
-                        parts[i] = ser(args[i])
+                    -- quiet mode: drop mob walk/damage spam so real events stand out
+                    local noisy = false
+                    if T.QuietLog then
+                        if typeof(args[1]) == "string" and args[1] == "Mobs" then noisy = true end
+                        if typeof(args[1]) == "string" and args[1] == "Graphics" and typeof(args[2]) == "table"
+                            and (args[2][1] == "Damage Text" or args[2][1] == "Combat Hit") then noisy = true end
                     end
-                    print("[RemoteLog IN] " .. table.concat(parts, " | "))
+                    if not noisy then
+                        local parts = {}
+                        for i = 1, args.n do
+                            parts[i] = ser(args[i])
+                        end
+                        print("[RemoteLog IN] " .. table.concat(parts, " | "))
+                    end
                 end
             end)
         end
@@ -635,7 +645,7 @@ installRemoteHook = function()
     end)
 end
 pcall(installRemoteHook)
-print("[v31] remote hook ok")
+print("[v32] remote hook ok")
 
 ----------------------------------------------------------------
 -- AUTO DISMANTLER (remote format from public SB2 scripts:
@@ -1383,6 +1393,11 @@ debugGroup:AddToggle("RemoteLog", {
     Default = false,
     Callback = function(v) T.RemoteLog = v end,
 })
+debugGroup:AddToggle("QuietLog", {
+    Text = "Quiet Log (hide mob/combat spam)",
+    Default = true,
+    Callback = function(v) T.QuietLog = v end,
+})
 
 local themeGroup = Tabs.UISettings:AddLeftGroupbox("Theme")
 themeGroup:AddToggle("RGBAccent", {
@@ -1781,4 +1796,4 @@ task.spawn(function()
     end
 end)
 
-print("[MajesticModz SB2 Hub] v31 (Linoria UI) loaded OK - tuned combat defaults.")
+print("[MajesticModz SB2 Hub] v32 (Linoria UI) loaded OK - quiet remote logger.")
