@@ -1,8 +1,8 @@
--- MajesticModz'z SB2 Hub - v41 (Linoria UI)
+﻿-- MajesticModz'z SB2 Hub - v42 (Linoria UI)
 -- Repo: https://github.com/GaigeWill/Scripts
 -- UI: LinoriaLib by violin-suzutsuki/mstudio45 (https://github.com/mstudio45/LinoriaLib)
 
-print("[MajesticModz SB2 Hub] v41 (Linoria UI) starting...")
+print("[MajesticModz SB2 Hub] v42 (Linoria UI) starting...")
 
 local Players = game:GetService("Players")
 local UserInput = game:GetService("UserInputService")
@@ -645,7 +645,7 @@ installRemoteHook = function()
     end)
 end
 pcall(installRemoteHook)
-print("[v41] remote hook ok")
+print("[v42] remote hook ok")
 
 ----------------------------------------------------------------
 -- AUTO DISMANTLER (remote format from public SB2 scripts:
@@ -1310,46 +1310,6 @@ totGroup:AddButton({
         end)
     end,
 })
-totGroup:AddButton({
-    Text = "Test: Knock x10 (stand still)",
-    Func = function()
-        task.spawn(function()
-            local r = getTrickRemote()
-            if not r then
-                Library:Notify("TrickOrTreat remote not found")
-                return
-            end
-            local before = candyTotal
-            print("[Event] knock test start (candy=" .. before .. ")")
-            for i = 1, 10 do
-                r:FireServer("Knock")
-                task.wait(0.6)
-            end
-            task.delay(4, function()
-                print("[Event] knock test: candy " .. before .. " -> " .. candyTotal)
-                Library:Notify("Knock test: candy " .. before .. " -> " .. candyTotal)
-            end)
-        end)
-    end,
-})
-local knockSpam = false
-totGroup:AddToggle("KnockSpam", {
-    Text = "Candy Spam (knock from anywhere)",
-    Default = false,
-    Callback = function(v) knockSpam = v end,
-})
-task.spawn(function()
-    while not Library.Unloaded do
-        task.wait(0.7)
-        if knockSpam then
-            local r = getTrickRemote()
-            if r then
-                r:FireServer("Knock")
-                statusText = "event: knocking remotely"
-            end
-        end
-    end
-end)
 doorCountLabel = totGroup:AddLabel("Doors found: ? (run a scan in Arcadia)")
 candyLabel = totGroup:AddLabel("Candy earned: 0")
 totGroup:AddLabel("Auto Knock teleports door to door firing the Knock remote. The trick curse can kill you - the loop waits out respawns automatically.", true)
@@ -1514,56 +1474,6 @@ shopGroup:AddButton({
             print("[Event] buy " .. sel .. " -> ok=" .. tostring(ok) .. " result=" .. tostring(res))
             Library:Notify("Buy " .. sel .. ": " .. tostring(res))
         end)
-    end,
-})
-shopGroup:AddButton({
-    Text = "Buy until broke (free-shop test)",
-    Func = function()
-        local sel = shopDD and shopDD.Value
-        local rec = sel and shopItemMap[sel]
-        if not rec then
-            Library:Notify("Pick an item first")
-            return
-        end
-        local fn = ReplicatedStorage:FindFirstChild("Function")
-        if not fn then return end
-        task.spawn(function()
-            local bought, failed = 0, 0
-            print("[Lab] buy-until-broke on " .. sel .. " (note your candy first!)")
-            for i = 1, 20 do
-                local ok, res = pcall(function() return fn:InvokeServer("Shop", {"BuyItem", rec.folder, rec.item}) end)
-                if ok and res == true then
-                    bought = bought + 1
-                else
-                    failed = failed + 1
-                    print("[Lab] buy #" .. i .. " refused: ok=" .. tostring(ok) .. " res=" .. tostring(res))
-                    break
-                end
-                task.wait(0.25)
-            end
-            print("[Lab] buy-until-broke: " .. bought .. " bought, " .. failed .. " refused")
-            Library:Notify("Bought " .. bought .. " (check candy spent)")
-        end)
-    end,
-})
-shopGroup:AddButton({
-    Text = "Race: Buy x5 (same tick)",
-    Func = function()
-        local sel = shopDD and shopDD.Value
-        local rec = sel and shopItemMap[sel]
-        if not rec then
-            Library:Notify("Pick an item first")
-            return
-        end
-        local fn = ReplicatedStorage:FindFirstChild("Function")
-        if not fn then return end
-        print("[Lab] shop race x5 on " .. sel)
-        for i = 1, 5 do
-            task.spawn(function()
-                local ok, res = pcall(function() return fn:InvokeServer("Shop", {"BuyItem", rec.folder, rec.item}) end)
-                print("[Lab] shop race #" .. i .. " -> ok=" .. tostring(ok) .. " res=" .. tostring(res))
-            end)
-        end
     end,
 })
 shopGroup:AddLabel("Captured remote: Shop {BuyItem, folder, item}. Auto-buy loop once costs/currency are confirmed.", true)
@@ -1847,94 +1757,6 @@ labGroup:AddButton({
 })
 labGroup:AddLabel("Each button fires concurrent Equipment invokes on one item to probe server-side race conditions. Test with cheap items; if a result doubles your vel/crystals, we found a dupe vector.", true)
 
--- SKIN/AURA DUPE LAB
--- captured ops: ApplySkin {aura, weapon} consumes the aura onto the weapon;
--- RemoveSkin {weapon} returns it to the inventory ("ItemObtained" chat event).
--- Same cycle exists for body auras (Wear / RemoveVanityAccessory /
--- ApplyVanityAccessory). Racing the apply/remove pair is the dupe probe.
-local skinGroup = Tabs.Upgrader:AddRightGroupbox("Skin / Aura Dupe Lab")
-local skinAuraDD, skinWeaponDD = nil, nil
-local function skinRefresh()
-    local names = {}
-    local inv = getInventory()
-    if inv then
-        for _, it in ipairs(inv:GetChildren()) do
-            if not table.find(names, it.Name) then table.insert(names, it.Name) end
-        end
-    end
-    table.sort(names)
-    if skinAuraDD then pcall(function() skinAuraDD:SetValues(names) end) end
-    if skinWeaponDD then pcall(function() skinWeaponDD:SetValues(names) end) end
-    return names
-end
-local function skinItem(dd)
-    local name = dd and dd.Value
-    if not name or name == "" then return nil end
-    local inv = getInventory()
-    if not inv then return nil end
-    for _, it in ipairs(inv:GetChildren()) do
-        if it.Name == name then return it end
-    end
-    return nil
-end
-skinAuraDD = skinGroup:AddDropdown("SkinAuraDD", {
-    Text = "Aura / skin item",
-    Values = {}, Searchable = true, MaxVisibleDropdownItems = 12,
-    Callback = function(v) end,
-})
-skinWeaponDD = skinGroup:AddDropdown("SkinWeaponDD", {
-    Text = "Weapon (to skin)",
-    Values = {}, Searchable = true, MaxVisibleDropdownItems = 12,
-    Callback = function(v) end,
-})
-skinGroup:AddButton({ Text = "Refresh skin lab items", Func = skinRefresh })
-skinGroup:AddButton({
-    Text = "Race: ApplySkin + RemoveSkin",
-    Func = function()
-        local aura = skinItem(skinAuraDD)
-        local weapon = skinItem(skinWeaponDD)
-        if not aura or not weapon then Library:Notify("Pick an aura and a weapon") return end
-        print("[Lab] ApplySkin+RemoveSkin race: " .. aura.Name .. " on " .. weapon.Name)
-        task.spawn(function()
-            local ok, res = fireEquipment({"ApplySkin", aura, weapon})
-            print("[Lab] race ApplySkin -> ok=" .. tostring(ok) .. " res=" .. tostring(res))
-        end)
-        task.spawn(function()
-            local ok, res = fireEquipment({"RemoveSkin", weapon})
-            print("[Lab] race RemoveSkin -> ok=" .. tostring(ok) .. " res=" .. tostring(res))
-        end)
-    end,
-})
-skinGroup:AddButton({
-    Text = "Race: RemoveSkin x2 (skin applied first!)",
-    Func = function()
-        local weapon = skinItem(skinWeaponDD)
-        if not weapon then Library:Notify("Pick a weapon first") return end
-        print("[Lab] RemoveSkin x2 race on " .. weapon.Name)
-        for i = 1, 2 do
-            task.spawn(function()
-                local ok, res = fireEquipment({"RemoveSkin", weapon})
-                print("[Lab] race RemoveSkin #" .. i .. " -> ok=" .. tostring(ok) .. " res=" .. tostring(res))
-            end)
-        end
-    end,
-})
-skinGroup:AddButton({
-    Text = "Race: ApplySkin x2 (same aura+weapon)",
-    Func = function()
-        local aura = skinItem(skinAuraDD)
-        local weapon = skinItem(skinWeaponDD)
-        if not aura or not weapon then Library:Notify("Pick an aura and a weapon") return end
-        print("[Lab] ApplySkin x2 race: " .. aura.Name .. " on " .. weapon.Name)
-        for i = 1, 2 do
-            task.spawn(function()
-                local ok, res = fireEquipment({"ApplySkin", aura, weapon})
-                print("[Lab] race ApplySkin #" .. i .. " -> ok=" .. tostring(ok) .. " res=" .. tostring(res))
-            end)
-        end
-    end,
-})
-skinGroup:AddLabel("Flow: apply a skin to a weapon normally first, then race RemoveSkin x2 - if the server returns the aura twice, ItemObtained fires twice. Check your inventory count of the aura after each race.", true)
 task.spawn(function()
     local ev = ReplicatedStorage:WaitForChild("Event", 10)
     if not ev then return end
@@ -2498,4 +2320,4 @@ task.spawn(function()
     end
 end)
 
-print("[MajesticModz SB2 Hub] v41 (Linoria UI) loaded OK - skin/aura dupe lab.")
+print("[MajesticModz SB2 Hub] v42 (Linoria UI) loaded OK - dead experiments culled.")
