@@ -1,8 +1,8 @@
--- MajesticModz'z SB2 Hub - v36 (Linoria UI)
+-- MajesticModz'z SB2 Hub - v37 (Linoria UI)
 -- Repo: https://github.com/GaigeWill/Scripts
 -- UI: LinoriaLib by violin-suzutsuki/mstudio45 (https://github.com/mstudio45/LinoriaLib)
 
-print("[MajesticModz SB2 Hub] v36 (Linoria UI) starting...")
+print("[MajesticModz SB2 Hub] v37 (Linoria UI) starting...")
 
 local Players = game:GetService("Players")
 local UserInput = game:GetService("UserInputService")
@@ -645,7 +645,7 @@ installRemoteHook = function()
     end)
 end
 pcall(installRemoteHook)
-print("[v36] remote hook ok")
+print("[v37] remote hook ok")
 
 ----------------------------------------------------------------
 -- AUTO DISMANTLER (remote format from public SB2 scripts:
@@ -1275,6 +1275,46 @@ totGroup:AddButton({
         end)
     end,
 })
+totGroup:AddButton({
+    Text = "Test: Knock x10 (stand still)",
+    Func = function()
+        task.spawn(function()
+            local r = getTrickRemote()
+            if not r then
+                Library:Notify("TrickOrTreat remote not found")
+                return
+            end
+            local before = candyTotal
+            print("[Event] knock test start (candy=" .. before .. ")")
+            for i = 1, 10 do
+                r:FireServer("Knock")
+                task.wait(0.6)
+            end
+            task.delay(4, function()
+                print("[Event] knock test: candy " .. before .. " -> " .. candyTotal)
+                Library:Notify("Knock test: candy " .. before .. " -> " .. candyTotal)
+            end)
+        end)
+    end,
+})
+local knockSpam = false
+totGroup:AddToggle("KnockSpam", {
+    Text = "Candy Spam (knock from anywhere)",
+    Default = false,
+    Callback = function(v) knockSpam = v end,
+})
+task.spawn(function()
+    while not Library.Unloaded do
+        task.wait(0.7)
+        if knockSpam then
+            local r = getTrickRemote()
+            if r then
+                r:FireServer("Knock")
+                statusText = "event: knocking remotely"
+            end
+        end
+    end
+end)
 doorCountLabel = totGroup:AddLabel("Doors found: ? (run a scan in Arcadia)")
 candyLabel = totGroup:AddLabel("Candy earned: 0")
 totGroup:AddLabel("Auto Knock teleports door to door firing the Knock remote. The trick curse can kill you - the loop waits out respawns automatically.", true)
@@ -2184,4 +2224,4 @@ task.spawn(function()
     end
 end)
 
-print("[MajesticModz SB2 Hub] v36 (Linoria UI) loaded OK - active-door tracking beats the arrow animation.")
+print("[MajesticModz SB2 Hub] v37 (Linoria UI) loaded OK - remote knock test + candy spam.")
