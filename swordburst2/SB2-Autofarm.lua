@@ -1,8 +1,8 @@
--- MajesticModz'z SB2 Hub - v46 (Linoria UI)
+-- MajesticModz'z SB2 Hub - v47 (Linoria UI)
 -- Repo: https://github.com/GaigeWill/Scripts
 -- UI: LinoriaLib by violin-suzutsuki/mstudio45 (https://github.com/mstudio45/LinoriaLib)
 
-print("[MajesticModz SB2 Hub] v46 (Linoria UI) starting...")
+print("[MajesticModz SB2 Hub] v47 (Linoria UI) starting...")
 
 local Players = game:GetService("Players")
 local UserInput = game:GetService("UserInputService")
@@ -44,6 +44,7 @@ local T = {
     RemoteLog = false,
     QuietLog = true,    -- hide mob walk/combat spam in the remote log
     AntiAfk = true,
+    Blackout = false,   -- Between blackout wave: stand in the light orb
     RGBOn = true,
     RGBSpeed = 1.5,
 }
@@ -646,7 +647,7 @@ installRemoteHook = function()
     end)
 end
 pcall(installRemoteHook)
-print("[v46] remote hook ok")
+print("[v47] remote hook ok")
 
 ----------------------------------------------------------------
 -- AUTO DISMANTLER (remote format from public SB2 scripts:
@@ -1553,7 +1554,89 @@ betweenGroup:AddButton({
         print("[Between] underfloor mode: hover -6 (tune the Hover Height slider)")
     end,
 })
-betweenGroup:AddLabel("UNDERFLOOR: set Hover Height negative to sit below the arena floor at the boss's feet - in swing range, but ground AoE (spikes/lava/nuke) can't touch you. Start at -6; go deeper if the boss still hits you, come up if your hits stop registering or the void kills you. Flat floor bosses only - expect weirdness on raised platforms.", true)
+local blackoutOrb = nil -- cached light part (declared before use below)
+local soulTouchUntil = 0
+betweenGroup:AddToggle("BlackoutHelper", {
+    Text = "Blackout Helper (stand in the light)",
+    Default = false,
+    Callback = function(v)
+        T.Blackout = v
+        blackoutOrb = nil
+        print("[Between] blackout helper " .. (v and "ON" or "off"))
+    end,
+})
+betweenGroup:AddLabel("BLACKOUT WAVE: the helper finds the light orb (bright ball near you) and parks you inside it while Kill Aura farms the soul mobs; any part named Soul within reach gets touched automatically. Leave it on for the whole run - it only takes over when an orb exists.", true)
+
+----------------------------------------------------------------
+-- blackout helper: find the light orb + soul pickups
+----------------------------------------------------------------
+local function findBlackoutOrb()
+    local best, bestDist = nil, math.huge
+    local char, hrp = getChar()
+    if not hrp then return nil end
+    pcall(function()
+        for _, d in ipairs(workspace:GetDescendants()) do
+            if d:IsA("BasePart") and d.Transparency < 1 then
+                local lit = false
+                local pl = d:FindFirstChildOfClass("PointLight")
+                    or d:FindFirstChildOfClass("SpotLight")
+                    or d:FindFirstChildOfClass("SurfaceLight")
+                if pl and pl.Brightness >= 0.8 and pl.Range >= 8 then lit = true end
+                if d.Material == Enum.Material.Neon and d.Shape == Enum.PartType.Ball
+                    and d.Size.Magnitude <= 40 then lit = true end
+                if lit then
+                    local dist = (d.Position - hrp.Position).Magnitude
+                    if dist < bestDist and dist < 250 then
+                        best, bestDist = d, dist
+                    end
+                end
+            end
+        end
+    end)
+    return best
+end
+local function findSoulPart()
+    local char, hrp = getChar()
+    if not hrp then return nil end
+    local found = nil
+    pcall(function()
+        for _, d in ipairs(workspace:GetDescendants()) do
+            if d:IsA("BasePart") and d.Name:lower():find("soul", 1, true) then
+                local dist = (d.Position - hrp.Position).Magnitude
+                if dist < 100 then
+                    found = d
+                    break
+                end
+            end
+        end
+    end)
+    return found
+end
+task.spawn(function()
+    while not Library.Unloaded do
+        task.wait(1)
+        if T.Blackout then
+            -- refresh the orb (cached between scans)
+            if not blackoutOrb or not blackoutOrb.Parent then
+                blackoutOrb = findBlackoutOrb()
+                if blackoutOrb then
+                    print("[Between] blackout light orb found: " .. blackoutOrb.Name)
+                end
+            end
+            -- touch a nearby soul pickup, then the hover returns us to the orb
+            local soul = findSoulPart()
+            if soul then
+                pcall(function()
+                    local char, hrp = getChar()
+                    if hrp then
+                        hrp.CFrame = CFrame.new(soul.Position + Vector3.new(0, 2, 0))
+                        soulTouchUntil = os.clock() + 0.4
+                    end
+                end)
+            end
+        end
+    end
+end)
 betweenGroup:AddButton({
     Text = "Go to Helmfirth (entry)",
     Func = function()
@@ -2390,10 +2473,16 @@ end)
 -- mob is loaded nearby, until it streams in and hovering takes over)
 local nextAutoTravel = 0
 RunService.Heartbeat:Connect(function()
-    if not (masterOn and (T.HoverFarm or T.BossCycle)) then return end
+    if not (masterOn and (T.HoverFarm or T.BossCycle or T.Blackout)) then return end
+    if os.clock() < soulTouchUntil then return end -- let the soul touch land
     local ok, err = pcall(function()
         local char, hrp = getChar()
         if not hrp then return end
+        if T.Blackout and blackoutOrb and blackoutOrb.Parent then
+            hrp.CFrame = CFrame.new(blackoutOrb.Position + Vector3.new(0, 2, 0))
+            hrp.AssemblyLinearVelocity = Vector3.zero
+            return
+        end
         local target
         if T.BossCycle and bossCycleTarget and isMob(bossCycleTarget.model) then
             target = bossCycleTarget
@@ -2521,4 +2610,4 @@ task.spawn(function()
     end
 end)
 
-print("[MajesticModz SB2 Hub] v46 (Linoria UI) loaded OK - underfloor hover.")
+print("[MajesticModz SB2 Hub] v47 (Linoria UI) loaded OK - blackout wave helper.")
