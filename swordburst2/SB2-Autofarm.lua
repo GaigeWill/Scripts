@@ -1,4 +1,4 @@
-﻿-- MajesticModz'z SB2 Hub - v42 (Linoria UI)
+-- MajesticModz'z SB2 Hub - v42 (Linoria UI)
 -- Repo: https://github.com/GaigeWill/Scripts
 -- UI: LinoriaLib by violin-suzutsuki/mstudio45 (https://github.com/mstudio45/LinoriaLib)
 
