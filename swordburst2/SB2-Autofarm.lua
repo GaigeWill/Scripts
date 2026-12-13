@@ -1,8 +1,8 @@
--- MajesticModz'z SB2 Hub - v32 (Linoria UI)
+-- MajesticModz'z SB2 Hub - v33 (Linoria UI)
 -- Repo: https://github.com/GaigeWill/Scripts
 -- UI: LinoriaLib by violin-suzutsuki/mstudio45 (https://github.com/mstudio45/LinoriaLib)
 
-print("[MajesticModz SB2 Hub] v32 (Linoria UI) starting...")
+print("[MajesticModz SB2 Hub] v33 (Linoria UI) starting...")
 
 local Players = game:GetService("Players")
 local UserInput = game:GetService("UserInputService")
@@ -645,7 +645,7 @@ installRemoteHook = function()
     end)
 end
 pcall(installRemoteHook)
-print("[v32] remote hook ok")
+print("[v33] remote hook ok")
 
 ----------------------------------------------------------------
 -- AUTO DISMANTLER (remote format from public SB2 scripts:
@@ -765,6 +765,7 @@ local Window = Library:CreateWindow({
 local Tabs = {
     Main = Window:AddTab("Main"),
     Teleport = Window:AddTab("Teleport"),
+    Event = Window:AddTab("Event"),
     Upgrader = Window:AddTab("Upgrader"),
     Drops = Window:AddTab("Drop Log"),
     UISettings = Window:AddTab("UI Settings"),
@@ -1151,6 +1152,204 @@ floorUI = function()
     floorInfoLabel:SetText("Current place: " .. game.PlaceId .. " (" .. (floorNames[game.PlaceId] or "?") .. ")")
 end
 floorUI()
+
+----------------------------------------------------------------
+-- EVENT TAB (Halloween Trick-or-Treat, Arcadia)
+-- captured remotes (2026-12-13):
+--   RemoteEvent "TrickOrTreat": FireServer("Knock")  (separate remote, found by name)
+--   Function:InvokeServer("NPC", {"TrickOrTreat"}) -> "ApplyCurse" (the curse can kill you)
+--   Function:InvokeServer("Shop", {"BuyItem", <Shop Folder>, <item instance>}) -> true
+--   UI: {1="Chat", 2="CurrencyObtained", 3="Candy", 4=<n>}
+----------------------------------------------------------------
+local totGroup = Tabs.Event:AddLeftGroupbox("Trick or Treat")
+
+local trickRemote = nil
+local function getTrickRemote()
+    if trickRemote and trickRemote.Parent then return trickRemote end
+    local found = nil
+    pcall(function()
+        for _, d in ipairs(ReplicatedStorage:GetDescendants()) do
+            if d:IsA("RemoteEvent") and d.Name == "TrickOrTreat" then found = d break end
+        end
+        if not found then
+            for _, d in ipairs(workspace:GetDescendants()) do
+                if d:IsA("RemoteEvent") and d.Name == "TrickOrTreat" then found = d break end
+            end
+        end
+    end)
+    trickRemote = found
+    return found
+end
+
+local doorCache, doorCacheTime = {}, 0
+local function findDoors(force)
+    if not force and #doorCache > 0 and os.clock() - doorCacheTime < 30 then return doorCache end
+    local seenPos, doors = {}, {}
+    pcall(function()
+        for _, d in ipairs(workspace:GetDescendants()) do
+            local pos = nil
+            if d:IsA("BasePart") and d.Name:lower():find("door") then
+                pos = d.Position
+            elseif d:IsA("ProximityPrompt") then
+                local at = (d.ActionText or ""):lower()
+                local ot = (d.ObjectText or ""):lower()
+                if at:find("knock") or ot:find("knock") or at:find("trick") or ot:find("door") then
+                    local p = d.Parent
+                    if p and p:IsA("BasePart") then
+                        pos = p.Position
+                    elseif p then
+                        local pp = p:FindFirstChildWhichIsA("BasePart")
+                        if pp then pos = pp.Position end
+                    end
+                end
+            end
+            if pos then
+                local key = math.floor(pos.X / 8) .. "," .. math.floor(pos.Z / 8)
+                if not seenPos[key] then
+                    seenPos[key] = true
+                    table.insert(doors, pos)
+                end
+            end
+        end
+    end)
+    doorCache, doorCacheTime = doors, os.clock()
+    return doors
+end
+
+local autoKnock = false
+local doorCountLabel = nil
+local candyLabel = nil
+local candyTotal = 0
+
+totGroup:AddToggle("AutoKnock", {
+    Text = "Auto Knock (farm candy)",
+    Default = false,
+    Callback = function(v) autoKnock = v end,
+})
+totGroup:AddButton({
+    Text = "Scan for doors",
+    Func = function()
+        local doors = findDoors(true)
+        print("[Event] door scan: " .. #doors .. " candidates")
+        Library:Notify(#doors .. " door candidates (see console)")
+        if doorCountLabel then pcall(function() doorCountLabel:SetText("Doors found: " .. #doors) end) end
+    end,
+})
+totGroup:AddButton({
+    Text = "Talk to event NPC (get cursed)",
+    Func = function()
+        local fn = ReplicatedStorage:FindFirstChild("Function")
+        if not fn then return end
+        task.spawn(function()
+            local ok, res = pcall(function() return fn:InvokeServer("NPC", {"TrickOrTreat"}) end)
+            print("[Event] NPC TrickOrTreat -> ok=" .. tostring(ok) .. " result=" .. tostring(res))
+            Library:Notify("NPC: " .. tostring(res))
+        end)
+    end,
+})
+doorCountLabel = totGroup:AddLabel("Doors found: ? (run a scan in Arcadia)")
+candyLabel = totGroup:AddLabel("Candy earned: 0")
+totGroup:AddLabel("Auto Knock teleports door to door firing the Knock remote. The trick curse can kill you - the loop waits out respawns automatically.", true)
+
+-- candy counter (rides the UI chat events)
+task.spawn(function()
+    local ev = ReplicatedStorage:WaitForChild("Event", 10)
+    if not ev then return end
+    ev.OnClientEvent:Connect(function(...)
+        local a1, a2 = ...
+        if typeof(a1) == "string" and a1 == "UI" and typeof(a2) == "table"
+            and a2[1] == "Chat" and a2[2] == "CurrencyObtained" and a2[3] == "Candy" then
+            candyTotal = candyTotal + (tonumber(a2[4]) or 0)
+            if candyLabel then pcall(function() candyLabel:SetText("Candy earned: " .. candyTotal) end) end
+        end
+    end)
+end)
+
+-- auto knock loop: sweep all found doors, knock each, survive the curse,
+-- wait out any death/respawn, then repeat after a short cooldown
+task.spawn(function()
+    while not Library.Unloaded do
+        task.wait(1)
+        if autoKnock then
+            local doors = findDoors(false)
+            if #doors == 0 then
+                statusText = "event: no doors found (scan in Arcadia)"
+                task.wait(3)
+            else
+                for i, pos in ipairs(doors) do
+                    if not autoKnock then break end
+                    local char, hrp = getChar()
+                    local waited = 0
+                    while not hrp and autoKnock and waited < 20 do
+                        task.wait(0.5)
+                        waited = waited + 0.5
+                        char, hrp = getChar()
+                    end
+                    if not autoKnock or not hrp then break end
+                    hrp.CFrame = CFrame.new(pos + Vector3.new(0, 4, 0))
+                    local r = getTrickRemote()
+                    if r then r:FireServer("Knock") end
+                    statusText = "event: knocking door " .. i .. "/" .. #doors
+                    task.wait(2.5)
+                end
+                if autoKnock then task.wait(5) end
+            end
+        end
+    end
+end)
+
+-- EVENT SHOP
+local shopGroup = Tabs.Event:AddRightGroupbox("Event Shop")
+local shopDD = nil
+local shopItemMap = {} -- label -> {folder, item}
+local function scanShops()
+    shopItemMap = {}
+    local labels = {}
+    pcall(function()
+        for _, d in ipairs(workspace:GetDescendants()) do
+            if d:IsA("Folder") and d.Name == "Shop" then
+                for _, item in ipairs(d:GetChildren()) do
+                    local label = item.Name
+                    if not shopItemMap[label] then
+                        shopItemMap[label] = { folder = d, item = item }
+                        table.insert(labels, label)
+                    end
+                end
+            end
+        end
+    end)
+    table.sort(labels)
+    if shopDD then pcall(function() shopDD:SetValues(labels) end) end
+    print("[Event] shop scan: " .. #labels .. " items")
+    return labels
+end
+shopDD = shopGroup:AddDropdown("EventShopDD", {
+    Text = "Item",
+    Values = {},
+    Searchable = true,
+    MaxVisibleDropdownItems = 12,
+    Callback = function(v) end,
+})
+shopGroup:AddButton({ Text = "Scan shop", Func = scanShops })
+shopGroup:AddButton({
+    Text = "Buy selected",
+    Func = function()
+        local sel = shopDD and shopDD.Value
+        local rec = sel and shopItemMap[sel]
+        if not rec then
+            Library:Notify("Pick an item first")
+            return
+        end
+        local fn = ReplicatedStorage:FindFirstChild("Function")
+        if not fn then return end
+        task.spawn(function()
+            local ok, res = pcall(function() return fn:InvokeServer("Shop", {"BuyItem", rec.folder, rec.item}) end)
+            print("[Event] buy " .. sel .. " -> ok=" .. tostring(ok) .. " result=" .. tostring(res))
+            Library:Notify("Buy " .. sel .. ": " .. tostring(res))
+        end)
+    end,
+})
+shopGroup:AddLabel("Captured remote: Shop {BuyItem, folder, item}. Auto-buy loop once costs/currency are confirmed.", true)
 
 ----------------------------------------------------------------
 -- UPGRADER TAB
@@ -1796,4 +1995,4 @@ task.spawn(function()
     end
 end)
 
-print("[MajesticModz SB2 Hub] v32 (Linoria UI) loaded OK - quiet remote logger.")
+print("[MajesticModz SB2 Hub] v33 (Linoria UI) loaded OK - event tab: auto knock, candy counter, event shop.")
