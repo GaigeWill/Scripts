@@ -1,7 +1,7 @@
 -- MajesticModz'z SB2 Hub - v11
 -- Repo: https://github.com/GaigeWill/Scripts
 
-print("[MajesticModz SB2 Hub] v12 starting...")
+print("[MajesticModz SB2 Hub] v13 starting...")
 local Players = game:GetService("Players")
 local UserInput = game:GetService("UserInputService")
 local TweenService = game:GetService("TweenService")
@@ -16,8 +16,8 @@ local LocalPlayer = Players.LocalPlayer
 local T = {
     KillAura = false,
     AttackRange = 14,
-    AttackRate = 0.1,
-    HitsPerSwing = 3,
+    AttackRate = 0.06,
+    HitsPerSwing = 4,
     ComboCycle = true,   -- cycles the payload combo field for faster kills
     TargetOnly = "",
     HoverFarm = false,
@@ -105,11 +105,11 @@ local function swingRemote(target)
     if not ev or not lastCombatPayload then return false end
     local payload = table.clone(lastCombatPayload.data)
     payload[2] = target.model
-    if T.ComboCycle and type(payload[4]) == "number" then
-        -- cycle the combo field 1..3 like real swings do; a frozen value
-        -- likely throttles you to one damage tick per server cooldown
+    if T.ComboCycle and payload[4] ~= nil then
+        -- field 4 is the STRING "2" in real swings (verified by capture):
+        -- cycle it as strings 1..3 like real combos; a frozen value throttles damage
         comboCounter = comboCounter + 1
-        payload[4] = ((comboCounter - 1) % 3) + 1
+        payload[4] = tostring(((comboCounter - 1) % 3) + 1)
     end
     ev:FireServer("Combat", lastCombatPayload.token, payload, nil)
     return true
@@ -630,7 +630,7 @@ installRemoteHook = function()
                 print("[SB2] FLOOR TELEPORT to place: " .. tostring((...)))
                 return old(self, ...)
             end
-            if (m == "FireServer" or m == "InvokeServer") and self.Name ~= "Function" then
+            if m == "FireServer" or m == "InvokeServer" then
                 local args = table.pack(...)
                 if not (typeof(args[1]) == "string" and args[1] == "SpawnableTriggers") then
                     if self.Name == "Event" and args[1] == "Combat"
@@ -646,7 +646,16 @@ installRemoteHook = function()
                     end
                 end
             end
-            return old(self, ...)
+            local results = table.pack(old(self, ...))
+            -- log what InvokeServer RETURNS (drops may ride the Function remote)
+            if T.RemoteLog and m == "InvokeServer" and self.Name == "Function" then
+                local parts = {}
+                for i = 1, results.n do
+                    parts[i] = ser(results[i])
+                end
+                print("[RemoteLog RET] " .. table.concat(parts, " | "))
+            end
+            return table.unpack(results, 1, results.n)
         end))
     end)
 
@@ -676,7 +685,7 @@ installRemoteHook = function()
     end)
 end
 pcall(installRemoteHook)
-print("[v12] remote hook ok")
+print("[v13] remote hook ok")
 
 -- status readout
 local Status = Instance.new("TextLabel")
@@ -717,8 +726,8 @@ addToggle(farmSec, "Kill Aura", false, function(v) T.KillAura = v; currentTarget
 addToggle(farmSec, "Hover Farm (float above mobs)", false, function(v) T.HoverFarm = v end)
 addSlider(farmSec, "Hover Height", 5, 20, 9, function(v) T.HoverHeight = v end)
 addSlider(farmSec, "Attack Range", 5, 30, 14, function(v) T.AttackRange = v end)
-addSlider(farmSec, "Attack Rate (s)", 0.03, 0.5, 0.1, function(v) T.AttackRate = v end)
-addSlider(farmSec, "Hits Per Swing", 1, 10, 3, function(v) T.HitsPerSwing = v end)
+addSlider(farmSec, "Attack Rate (s)", 0.03, 0.5, 0.06, function(v) T.AttackRate = v end)
+addSlider(farmSec, "Hits Per Swing", 1, 10, 4, function(v) T.HitsPerSwing = v end)
 addToggle(farmSec, "Combo Cycle (faster kills)", true, function(v) T.ComboCycle = v; comboCounter = 0 end)
 
 -- mob selector (refresh button lives OUTSIDE the rebuilt list so it can't destroy itself)
@@ -1057,4 +1066,4 @@ task.spawn(function()
     end
 end)
 
-print("[MajesticModz SB2 Hub] v12 loaded OK - combo cycle, broad boss scan, drop parse v2.")
+print("[MajesticModz SB2 Hub] v13 loaded OK - combo cycle, broad boss scan, drop parse v2.")
