@@ -1,8 +1,8 @@
--- MajesticModz'z SB2 Hub - v45 (Linoria UI)
+-- MajesticModz'z SB2 Hub - v46 (Linoria UI)
 -- Repo: https://github.com/GaigeWill/Scripts
 -- UI: LinoriaLib by violin-suzutsuki/mstudio45 (https://github.com/mstudio45/LinoriaLib)
 
-print("[MajesticModz SB2 Hub] v45 (Linoria UI) starting...")
+print("[MajesticModz SB2 Hub] v46 (Linoria UI) starting...")
 
 local Players = game:GetService("Players")
 local UserInput = game:GetService("UserInputService")
@@ -646,7 +646,7 @@ installRemoteHook = function()
     end)
 end
 pcall(installRemoteHook)
-print("[v45] remote hook ok")
+print("[v46] remote hook ok")
 
 ----------------------------------------------------------------
 -- AUTO DISMANTLER (remote format from public SB2 scripts:
@@ -799,8 +799,8 @@ auraGroup:AddToggle("AutoTravel", {
     Callback = function(v) T.AutoTravel = v end,
 })
 auraGroup:AddSlider("HoverHeight", {
-    Text = "Hover Height",
-    Default = 17, Min = 5, Max = 20, Rounding = 0, Suffix = " studs",
+    Text = "Hover Height (neg = underfloor)",
+    Default = 17, Min = -20, Max = 20, Rounding = 0, Suffix = " studs",
     Callback = function(v) T.HoverHeight = v end,
 })
 auraGroup:AddSlider("AttackRange", {
@@ -1544,6 +1544,16 @@ betweenGroup:AddToggle("BetweenSolo", {
     end,
 })
 betweenGroup:AddLabel("Enables Kill Aura + Boss Cycle together and sets hover to max. Boss Cycle hunts the highest-value living target each wave automatically - bosses, then named mobs, then trash.", true)
+betweenGroup:AddButton({
+    Text = "Underfloor mode (boss's feet)",
+    Func = function()
+        T.HoverHeight = -6
+        pcall(function() Library.Options.HoverHeight:SetValue(-6) end)
+        statusText = "between: underfloor -6"
+        print("[Between] underfloor mode: hover -6 (tune the Hover Height slider)")
+    end,
+})
+betweenGroup:AddLabel("UNDERFLOOR: set Hover Height negative to sit below the arena floor at the boss's feet - in swing range, but ground AoE (spikes/lava/nuke) can't touch you. Start at -6; go deeper if the boss still hits you, come up if your hits stop registering or the void kills you. Flat floor bosses only - expect weirdness on raised platforms.", true)
 betweenGroup:AddButton({
     Text = "Go to Helmfirth (entry)",
     Func = function()
@@ -2511,4 +2521,4 @@ task.spawn(function()
     end
 end)
 
-print("[MajesticModz SB2 Hub] v45 (Linoria UI) loaded OK - The Between solo kit.")
+print("[MajesticModz SB2 Hub] v46 (Linoria UI) loaded OK - underfloor hover.")
