@@ -1,7 +1,7 @@
 -- MajesticModz'z SB2 Hub - v11
 -- Repo: https://github.com/GaigeWill/Scripts
 
-print("[MajesticModz SB2 Hub] v17 starting...")
+print("[MajesticModz SB2 Hub] v18 starting...")
 local Players = game:GetService("Players")
 local UserInput = game:GetService("UserInputService")
 local TweenService = game:GetService("TweenService")
@@ -787,7 +787,7 @@ installRemoteHook = function()
     end)
 end
 pcall(installRemoteHook)
-print("[v17] remote hook ok")
+print("[v18] remote hook ok")
 
 -- status readout
 local Status = Instance.new("TextLabel")
@@ -1120,12 +1120,13 @@ floorUI = function()
         end)
         table.insert(floorButtons, btn)
     end
-    -- manual entry for IDs not yet discovered
+    -- manual entry for IDs not yet discovered (rebuilt each redraw, so track it)
     local row = Instance.new("Frame")
     row.BackgroundColor3 = ITEM
     row.BorderSizePixel = 0
     floorSec(row, 54)
     Instance.new("UICorner", row).CornerRadius = UDim.new(0, 4)
+    table.insert(floorButtons, row)
     local lbl = Instance.new("TextLabel")
     lbl.BackgroundTransparency = 1
     lbl.Position = UDim2.fromOffset(10, 0)
@@ -1366,4 +1367,4 @@ task.spawn(function()
     end
 end)
 
-print("[MajesticModz SB2 Hub] v17 loaded OK - combo cycle, broad boss scan, drop parse v2.")
+print("[MajesticModz SB2 Hub] v18 loaded OK - combo cycle, broad boss scan, drop parse v2.")
