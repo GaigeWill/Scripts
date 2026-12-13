@@ -1,7 +1,7 @@
 -- MajesticModz'z SB2 Hub - v11
 -- Repo: https://github.com/GaigeWill/Scripts
 
-print("[MajesticModz SB2 Hub] v11 starting...")
+print("[MajesticModz SB2 Hub] v12 starting...")
 local Players = game:GetService("Players")
 local UserInput = game:GetService("UserInputService")
 local TweenService = game:GetService("TweenService")
@@ -18,6 +18,7 @@ local T = {
     AttackRange = 14,
     AttackRate = 0.1,
     HitsPerSwing = 3,
+    ComboCycle = true,   -- cycles the payload combo field for faster kills
     TargetOnly = "",
     HoverFarm = false,
     HoverHeight = 9,
@@ -98,11 +99,18 @@ end
 ----------------------------------------------------------------
 -- ATTACKS
 ----------------------------------------------------------------
+local comboCounter = 0
 local function swingRemote(target)
     local ev = ReplicatedStorage:FindFirstChild("Event")
     if not ev or not lastCombatPayload then return false end
     local payload = table.clone(lastCombatPayload.data)
     payload[2] = target.model
+    if T.ComboCycle and type(payload[4]) == "number" then
+        -- cycle the combo field 1..3 like real swings do; a frozen value
+        -- likely throttles you to one damage tick per server cooldown
+        comboCounter = comboCounter + 1
+        payload[4] = ((comboCounter - 1) % 3) + 1
+    end
     ev:FireServer("Combat", lastCombatPayload.token, payload, nil)
     return true
 end
@@ -168,10 +176,15 @@ local function collectMobInfo()
     return info, order
 end
 
+-- bosses: anything with a difficulty tag that isn't a basic tier, or boss-ish name
+local BASIC_TIERS = { easy = true, normal = true, medium = true, low = true }
 local function isBossRecord(rec, name)
     local n = name:lower()
     if n:find("boss", 1, true) then return true end
-    if rec.difficulty and rec.difficulty:lower():find("boss", 1, true) then return true end
+    if rec.difficulty then
+        local d = rec.difficulty:lower()
+        if not BASIC_TIERS[d] then return true end
+    end
     return false
 end
 
@@ -644,15 +657,10 @@ installRemoteHook = function()
         if ev then
             ev.OnClientEvent:Connect(function(...)
                 local args = table.pack(...)
-                -- only inspect events that look loot-ish to avoid parsing all traffic
                 for i = 1, args.n do
                     local a = args[i]
                     if typeof(a) == "table" then
-                        local hasRarityKey = a.Rarity or a.rarity
-                        local firstStr = typeof(args[1]) == "string" and args[1]:lower() or ""
-                        if hasRarityKey or firstStr == "loot" or firstStr == "drop" or firstStr == "drops" then
-                            parseDropArgs(a)
-                        end
+                        parseDropArgs(a)
                     end
                 end
                 if T.RemoteLog then
@@ -668,7 +676,7 @@ installRemoteHook = function()
     end)
 end
 pcall(installRemoteHook)
-print("[v11] remote hook ok")
+print("[v12] remote hook ok")
 
 -- status readout
 local Status = Instance.new("TextLabel")
@@ -711,6 +719,7 @@ addSlider(farmSec, "Hover Height", 5, 20, 9, function(v) T.HoverHeight = v end)
 addSlider(farmSec, "Attack Range", 5, 30, 14, function(v) T.AttackRange = v end)
 addSlider(farmSec, "Attack Rate (s)", 0.03, 0.5, 0.1, function(v) T.AttackRate = v end)
 addSlider(farmSec, "Hits Per Swing", 1, 10, 3, function(v) T.HitsPerSwing = v end)
+addToggle(farmSec, "Combo Cycle (faster kills)", true, function(v) T.ComboCycle = v; comboCounter = 0 end)
 
 -- mob selector (refresh button lives OUTSIDE the rebuilt list so it can't destroy itself)
 local lootSec = newSection(main, "Mob Selector (this server)")
@@ -800,6 +809,9 @@ local function refreshBossList()
     local found = 0
     for _, name in ipairs(order) do
         local rec = info[name]
+        if T.RemoteLog then
+            print("[SB2][mobscan] " .. name .. "  difficulty=" .. tostring(rec.difficulty))
+        end
         if isBossRecord(rec, name) then
             found = found + 1
             local btn = Instance.new("TextButton")
@@ -1045,4 +1057,4 @@ task.spawn(function()
     end
 end)
 
-print("[MajesticModz SB2 Hub] v11 loaded OK - everything built.")
+print("[MajesticModz SB2 Hub] v12 loaded OK - combo cycle, broad boss scan, drop parse v2.")
