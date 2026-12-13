@@ -1,8 +1,8 @@
--- MajesticModz'z SB2 Hub - v26 (Linoria UI)
+-- MajesticModz'z SB2 Hub - v27 (Linoria UI)
 -- Repo: https://github.com/GaigeWill/Scripts
 -- UI: LinoriaLib by violin-suzutsuki/mstudio45 (https://github.com/mstudio45/LinoriaLib)
 
-print("[MajesticModz SB2 Hub] v26 (Linoria UI) starting...")
+print("[MajesticModz SB2 Hub] v27 (Linoria UI) starting...")
 
 local Players = game:GetService("Players")
 local UserInput = game:GetService("UserInputService")
@@ -74,6 +74,67 @@ local FLOOR_ORDER = {
     {id = 11331145451, label = "Halloween Event"},
 }
 for _, f in ipairs(FLOOR_ORDER) do knownFloors[f.id] = true end
+
+-- static mob/boss lists per placeId (from the SB2 wiki, Dec 2026): keeps the
+-- dropdowns fully populated at spawn even where the client hasn't streamed yet.
+-- positions are still only known from exploration (the cache adds those).
+local WIKI_MOBS = {
+    [542351431] = { -- Virhst Woodlands
+        regulars = {"Frenzy Boar","Hermit Crab","Wolf","Earthen Boar","Earthen Crab","Bear","Draconite","Ruin Knight","Ruined Kobold Knight","Ruin Kobold Knight","Wood Chest","Iron Chest"},
+        minis = {"Dire Wolf","Ruined Kobold Lord"},
+        bosses = {"Rahjin the Thief King"},
+    },
+    [548231754] = { -- Redveil Grove
+        regulars = {"Leaf Beetle","Leaf Ogre","Leafray","Pearl Keeper","Wasp","Giant Ruins Hornet","Bushback Tortoise","Wood Chest","Iron Chest"},
+        minis = {"Redthorn Tortoise","Pearl Guardian"},
+        bosses = {"Borik the BeeKeeper"},
+    },
+    [572487908] = { -- Hidden Wilds
+        regulars = {"Wattlechin Crocodile","Bamboo Spiderling","Treehorse","Treeray","Birchman","Boneling","Bamboo Spider","Dungeon Dweller","Lion Protector","Wood Chest","Iron Chest","Ancient Chest","Gold Chest"},
+        minis = {"Rotling"},
+        bosses = {"Irath the Lion"},
+    },
+    [582198062] = { -- Entoloma Gloomlands
+        regulars = {"Jelly Wisp","Firefly","Shroom Back Clam","Gloom Shroom","Horned Sailfin Iguana","Blightmouth","Snapper","Iron Chest","Gold Chest"},
+        minis = {"Frogazoid"},
+        bosses = {"Smashroom the Mushroom Behemoth"},
+    },
+    [548878321] = { -- Blooming Plateau
+        regulars = {"Giant Praying Mantis","Petal Knight","Leaf Rhino","Sky Raven","Forest Wanderer","Wingless Hippogriff","Dungeon Crusader","Iron Chest","Gold Chest"},
+        minis = {"Hippogriff"},
+        bosses = {"Formaug the Jungle Giant"},
+    },
+    [580239979] = { -- Desolate Dunes
+        regulars = {"Girdled Lizard","Angry Cactus","Desert Vulture","Giant Centipede","Sand Scorpion","Green Patrolman","Patrolman Elite","Centaurian Defender","Iron Chest","Gold Chest"},
+        minis = {"Fire Scorpion"},
+        bosses = {"Sa'jun the Centurian Chieftain"},
+    },
+    [555980327] = { -- Avalanche Expanse
+        regulars = {"Snowgre","Angry Snowman","Icewhal","Snowhorse","Ice Walker","Ice Elemental","Iron Chest"},
+        minis = {"Alpha Icewhal","Qerach The Forgotten Golem"},
+        bosses = {"Ra'thae the Ice King"},
+    },
+    [573267292] = { -- Va' Rok
+        regulars = {"Batting Eye","Lingerer","Fishrock Spider","Undead Warrior","Reptasaurus","Ent","Enraged Lingerer","Undead Berserker","Iron Chest","Gold Chest"},
+        minis = {"Gargoyle Reaper","Polyserpant"},
+        bosses = {"Mortis the Flaming Sear"},
+    },
+    [2659143505] = { -- Transylvania
+        regulars = {"Minion","Shady Villager","Winged Minion","Grunt","Guard Hound","Clay Giant","Wendigo","Undead Servant","Iron Chest","Gold Chest"},
+        minis = {"Baal, The Tormentor"},
+        bosses = {"Grim the Overseer"},
+    },
+    [5287433115] = { -- Hypersiddia
+        regulars = {"Reaper","Elite Reaper","Sentry","Watcher","Soul Eater","Command Falcon","Armageddon Eagle","Shadow Figure","Meta Figure","???????","Rogue Android","DJ Reaper","Wa, the Curious","Diamond Chest","Neon Chest"},
+        minis = {"Duality Reaper","Za, the Eldest","Ra, the Enlightener","Ka, the Mischief","Da, the Demeanor"},
+        bosses = {"Saurus, the All-Seeing"},
+    },
+    [6144637080] = { -- Sector-235
+        regulars = {"Crystal Lizard","Radio Slug","Newborn Abomination","Bat","Scav","Elite Scav","Failed Experiment","Blue Failed Experiment","Orange Failed Experiment","Ancient Chest","Ancient Wood Chest"},
+        minis = {"Radioactive Experiment","Warlord","Limor the Devourer","C-618 Uriotol, The Forgotten Hunter"},
+        bosses = {"Suspended Unborn"},
+    },
+}
 
 local function loadFloors()
     pcall(function()
@@ -486,7 +547,7 @@ installRemoteHook = function()
     end)
 end
 pcall(installRemoteHook)
-print("[v26] remote hook ok")
+print("[v27] remote hook ok")
 
 ----------------------------------------------------------------
 -- AUTO DISMANTLER (remote format from public SB2 scripts:
@@ -1315,10 +1376,18 @@ local function refreshMobData()
         for i = 2, #rest do classMap[rest[i].name] = "Mini" end
     end
 
-    -- build the three category lists
+    -- build the three category lists (wiki classification wins; the HP-rank
+    -- heuristic only fills in for floors the wiki table doesn't cover)
+    local wikiCat = {}
+    local wiki = WIKI_MOBS[pid]
+    if wiki then
+        for _, n in ipairs(wiki.regulars) do wikiCat[n] = "Regular" end
+        for _, n in ipairs(wiki.minis) do wikiCat[n] = "Mini" end
+        for _, n in ipairs(wiki.bosses) do wikiCat[n] = "Boss" end
+    end
     local lists = { Regular = {"All Mobs"}, Mini = {"All Mobs"}, Boss = {"All Mobs"} }
     for name, rec in pairs(cache) do
-        local cls = classMap[name] or (rec.diff and "Regular" or "Mini")
+        local cls = wikiCat[name] or classMap[name] or (rec.diff and "Regular" or "Mini")
         if cls == "Boss" then
             table.insert(lists.Boss, name)
         elseif cls == "Mini" then
@@ -1326,6 +1395,11 @@ local function refreshMobData()
         else
             table.insert(lists.Regular, name)
         end
+    end
+    -- wiki-only names: never seen live on this floor yet (not streamed) -
+    -- still listed so the menus show every boss right from spawn
+    for name, cat in pairs(wikiCat) do
+        if not cache[name] then table.insert(lists[cat], name) end
     end
     for _, k in ipairs({"Regular", "Mini", "Boss"}) do
         local body = {}
@@ -1522,4 +1596,4 @@ task.spawn(function()
     end
 end)
 
-print("[MajesticModz SB2 Hub] v26 (Linoria UI) loaded OK - upgrader tab, floor teleport fallback, rarity word-match.")
+print("[MajesticModz SB2 Hub] v27 (Linoria UI) loaded OK - full wiki mob/boss lists at spawn.")
