@@ -1,8 +1,8 @@
--- MajesticModz'z SB2 Hub - v38 (Linoria UI)
+-- MajesticModz'z SB2 Hub - v39 (Linoria UI)
 -- Repo: https://github.com/GaigeWill/Scripts
 -- UI: LinoriaLib by violin-suzutsuki/mstudio45 (https://github.com/mstudio45/LinoriaLib)
 
-print("[MajesticModz SB2 Hub] v38 (Linoria UI) starting...")
+print("[MajesticModz SB2 Hub] v39 (Linoria UI) starting...")
 
 local Players = game:GetService("Players")
 local UserInput = game:GetService("UserInputService")
@@ -645,7 +645,7 @@ installRemoteHook = function()
     end)
 end
 pcall(installRemoteHook)
-print("[v38] remote hook ok")
+print("[v39] remote hook ok")
 
 ----------------------------------------------------------------
 -- AUTO DISMANTLER (remote format from public SB2 scripts:
@@ -1516,6 +1516,56 @@ shopGroup:AddButton({
         end)
     end,
 })
+shopGroup:AddButton({
+    Text = "Buy until broke (free-shop test)",
+    Func = function()
+        local sel = shopDD and shopDD.Value
+        local rec = sel and shopItemMap[sel]
+        if not rec then
+            Library:Notify("Pick an item first")
+            return
+        end
+        local fn = ReplicatedStorage:FindFirstChild("Function")
+        if not fn then return end
+        task.spawn(function()
+            local bought, failed = 0, 0
+            print("[Lab] buy-until-broke on " .. sel .. " (note your candy first!)")
+            for i = 1, 20 do
+                local ok, res = pcall(function() return fn:InvokeServer("Shop", {"BuyItem", rec.folder, rec.item}) end)
+                if ok and res == true then
+                    bought = bought + 1
+                else
+                    failed = failed + 1
+                    print("[Lab] buy #" .. i .. " refused: ok=" .. tostring(ok) .. " res=" .. tostring(res))
+                    break
+                end
+                task.wait(0.25)
+            end
+            print("[Lab] buy-until-broke: " .. bought .. " bought, " .. failed .. " refused")
+            Library:Notify("Bought " .. bought .. " (check candy spent)")
+        end)
+    end,
+})
+shopGroup:AddButton({
+    Text = "Race: Buy x5 (same tick)",
+    Func = function()
+        local sel = shopDD and shopDD.Value
+        local rec = sel and shopItemMap[sel]
+        if not rec then
+            Library:Notify("Pick an item first")
+            return
+        end
+        local fn = ReplicatedStorage:FindFirstChild("Function")
+        if not fn then return end
+        print("[Lab] shop race x5 on " .. sel)
+        for i = 1, 5 do
+            task.spawn(function()
+                local ok, res = pcall(function() return fn:InvokeServer("Shop", {"BuyItem", rec.folder, rec.item}) end)
+                print("[Lab] shop race #" .. i .. " -> ok=" .. tostring(ok) .. " res=" .. tostring(res))
+            end)
+        end
+    end,
+})
 shopGroup:AddLabel("Captured remote: Shop {BuyItem, folder, item}. Auto-buy loop once costs/currency are confirmed.", true)
 
 -- AUTO VEL FARM: knock for candy -> buy Vel Crystals -> UseItem them (1M vel each)
@@ -2288,4 +2338,4 @@ task.spawn(function()
     end
 end)
 
-print("[MajesticModz SB2 Hub] v38 (Linoria UI) loaded OK - arrow-following knock mode.")
+print("[MajesticModz SB2 Hub] v39 (Linoria UI) loaded OK - free-shop probes.")
