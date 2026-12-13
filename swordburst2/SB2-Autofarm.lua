@@ -1,8 +1,8 @@
--- MajesticModz'z SB2 Hub - v43 (Linoria UI)
+-- MajesticModz'z SB2 Hub - v44 (Linoria UI)
 -- Repo: https://github.com/GaigeWill/Scripts
 -- UI: LinoriaLib by violin-suzutsuki/mstudio45 (https://github.com/mstudio45/LinoriaLib)
 
-print("[MajesticModz SB2 Hub] v43 (Linoria UI) starting...")
+print("[MajesticModz SB2 Hub] v44 (Linoria UI) starting...")
 
 local Players = game:GetService("Players")
 local UserInput = game:GetService("UserInputService")
@@ -43,6 +43,7 @@ local T = {
     ToggleKey = Enum.KeyCode.F,
     RemoteLog = false,
     QuietLog = true,    -- hide mob walk/combat spam in the remote log
+    AntiAfk = true,
     RGBOn = true,
     RGBSpeed = 1.5,
 }
@@ -645,7 +646,7 @@ installRemoteHook = function()
     end)
 end
 pcall(installRemoteHook)
-print("[v43] remote hook ok")
+print("[v44] remote hook ok")
 
 ----------------------------------------------------------------
 -- AUTO DISMANTLER (remote format from public SB2 scripts:
@@ -2040,6 +2041,22 @@ end)
 ----------------------------------------------------------------
 local menuGroup = Tabs.UISettings:AddLeftGroupbox("Menu")
 menuGroup:AddLabel("Open / close the menu with RightShift (built-in keybind).", true)
+menuGroup:AddToggle("AntiAFK", {
+    Text = "Anti-AFK (block idle kick)",
+    Default = true,
+    Callback = function(v) T.AntiAfk = v end,
+})
+-- reset Roblox's idle timer the moment it starts: capture controller and
+-- nudge, so the 20-minute kick never fires (works while paused too)
+LocalPlayer.Idled:Connect(function()
+    if T.AntiAfk == false then return end
+    pcall(function()
+        VirtualUser:CaptureController()
+        VirtualUser:ClickButton2(Vector2.new())
+        task.wait(2)
+        VirtualUser:ClickButton2(Vector2.new())
+    end)
+end)
 
 local debugGroup = Tabs.UISettings:AddLeftGroupbox("Debug")
 debugGroup:AddToggle("RemoteLog", {
@@ -2450,4 +2467,4 @@ task.spawn(function()
     end
 end)
 
-print("[MajesticModz SB2 Hub] v43 (Linoria UI) loaded OK - trade lab (from decompiled Cardinal source).")
+print("[MajesticModz SB2 Hub] v44 (Linoria UI) loaded OK - anti-afk.")
