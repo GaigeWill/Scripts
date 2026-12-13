@@ -1,7 +1,7 @@
 -- MajesticModz'z SB2 Hub - v11
 -- Repo: https://github.com/GaigeWill/Scripts
 
-print("[MajesticModz SB2 Hub] v18 starting...")
+print("[MajesticModz SB2 Hub] v19 starting...")
 local Players = game:GetService("Players")
 local UserInput = game:GetService("UserInputService")
 local TweenService = game:GetService("TweenService")
@@ -787,7 +787,7 @@ installRemoteHook = function()
     end)
 end
 pcall(installRemoteHook)
-print("[v18] remote hook ok")
+print("[v19] remote hook ok")
 
 -- status readout
 local Status = Instance.new("TextLabel")
@@ -991,7 +991,7 @@ local function refreshPortalList()
     for _, b in ipairs(portalButtons) do b:Destroy() end
     portalButtons = {}
     local char, hrp = getChar()
-    local portals, spawnMarkers = {}, {}
+    local portals = {}
     for _, d in ipairs(workspace:GetDescendants()) do
         if d:IsA("Model") and d.Name == "TeleportSystem" then
             local targetPart
@@ -1005,18 +1005,27 @@ local function refreshPortalList()
             if targetPart then
                 table.insert(portals, {part = targetPart, label = "?"})
             end
-        elseif d:IsA("Model") and d.Name:sub(1, 6) == "ASpawn" and d:FindFirstChildOfClass("BasePart") then
-            table.insert(spawnMarkers, {name = d.Name:sub(7), pos = d:FindFirstChildOfClass("BasePart").Position})
         end
     end
-    -- name each portal by the nearest ASpawn marker (stripped), so buttons aren't blind
+    -- ASpawn markers are empty models with no position, so the nearest LIVING MOB
+    -- is the only positional landmark: label portals by the mob region they sit in
+    local labelCounts = {}
     for _, p in ipairs(portals) do
         local best, bestDist = nil, math.huge
-        for _, s in ipairs(spawnMarkers) do
-            local dist = (p.part.Position - s.pos).Magnitude
-            if dist < bestDist then bestDist, best = dist, s.name end
+        for _, m in ipairs(listMobs()) do
+            local mHrp = m:FindFirstChild("HumanoidRootPart")
+            if mHrp then
+                local dist = (p.part.Position - mHrp.Position).Magnitude
+                if dist < bestDist then bestDist, best = dist, m.Name end
+            end
         end
-        p.label = best or (p.part.Parent.Parent and p.part.Parent.Parent.Name) or "?"
+        if best then
+            labelCounts[best] = (labelCounts[best] or 0) + 1
+            p.label = best .. " area"
+            if labelCounts[best] > 1 then p.label = p.label .. " #" .. labelCounts[best] end
+        else
+            p.label = "Unknown area"
+        end
         p.dist = hrp and (p.part.Position - hrp.Position).Magnitude or 0
     end
     table.sort(portals, function(a, b) return a.dist < b.dist end)
@@ -1367,4 +1376,4 @@ task.spawn(function()
     end
 end)
 
-print("[MajesticModz SB2 Hub] v18 loaded OK - combo cycle, broad boss scan, drop parse v2.")
+print("[MajesticModz SB2 Hub] v19 loaded OK - combo cycle, broad boss scan, drop parse v2.")
