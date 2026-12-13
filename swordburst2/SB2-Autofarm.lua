@@ -1,7 +1,7 @@
 -- MajesticModz'z SB2 Hub - v11
 -- Repo: https://github.com/GaigeWill/Scripts
 
-print("[MajesticModz SB2 Hub] v16 starting...")
+print("[MajesticModz SB2 Hub] v17 starting...")
 local Players = game:GetService("Players")
 local UserInput = game:GetService("UserInputService")
 local TweenService = game:GetService("TweenService")
@@ -42,6 +42,22 @@ local recentHits = {}  -- timestamps of our registered hits (hits/sec meter)
 local knownFloors = {}
 local floorNames = {} -- id -> place display name ("F10: Transylvania" style)
 local floorUI = nil
+-- full official floor list (IDs verified from public SB2 script repos; SB2 has no Floor 6)
+local FLOOR_ORDER = {
+    {id = 542351431, label = "Floor 1"},
+    {id = 548231754, label = "Floor 2"},
+    {id = 555980327, label = "Floor 3"},
+    {id = 572487908, label = "Floor 4"},
+    {id = 580239979, label = "Floor 5"},
+    {id = 582198062, label = "Floor 7"},
+    {id = 548878321, label = "Floor 8"},
+    {id = 573267292, label = "Floor 9"},
+    {id = 2659143505, label = "Floor 10"},
+    {id = 5287433115, label = "Floor 11"},
+    {id = 6144637080, label = "Floor 12"},
+    {id = 11331145451, label = "Halloween Event"},
+}
+for _, f in ipairs(FLOOR_ORDER) do knownFloors[f.id] = true end
 local function loadFloors()
     pcall(function()
         if isfile("SB2Floors.txt") then
@@ -771,7 +787,7 @@ installRemoteHook = function()
     end)
 end
 pcall(installRemoteHook)
-print("[v16] remote hook ok")
+print("[v17] remote hook ok")
 
 -- status readout
 local Status = Instance.new("TextLabel")
@@ -1072,14 +1088,23 @@ local floorButtons = {}
 floorUI = function()
     for _, b in ipairs(floorButtons) do b:Destroy() end
     floorButtons = {}
-    local ids = {}
-    for id in pairs(knownFloors) do ids[#ids+1] = id end
-    table.sort(ids)
-    for _, id in ipairs(ids) do
+    -- ordered official floors first, then any extra discovered places
+    local list = {}
+    for _, f in ipairs(FLOOR_ORDER) do table.insert(list, f) end
+    local inOrder = {}
+    for _, f in ipairs(FLOOR_ORDER) do inOrder[f.id] = true end
+    local extras = {}
+    for id in pairs(knownFloors) do
+        if not inOrder[id] then table.insert(extras, {id = id, label = "Place " .. id}) end
+    end
+    table.sort(extras, function(a, b) return a.id < b.id end)
+    for _, f in ipairs(extras) do table.insert(list, f) end
+    for _, fl in ipairs(list) do
+        local id = fl.id
         local btn = Instance.new("TextButton")
         btn.BackgroundColor3 = id == game.PlaceId and ACCENT or ITEM
         btn.BorderSizePixel = 0
-        btn.Text = "  " .. (floorNames[id] or ("Floor place " .. id)) .. (id == game.PlaceId and "  (you are here)" or "")
+        btn.Text = "  " .. (floorNames[id] or fl.label) .. (id == game.PlaceId and "  (you are here)" or "")
         btn.TextXAlignment = Enum.TextXAlignment.Left
         btn.TextColor3 = TEXT
         btn.Font = Enum.Font.Gotham
@@ -1341,4 +1366,4 @@ task.spawn(function()
     end
 end)
 
-print("[MajesticModz SB2 Hub] v16 loaded OK - combo cycle, broad boss scan, drop parse v2.")
+print("[MajesticModz SB2 Hub] v17 loaded OK - combo cycle, broad boss scan, drop parse v2.")
