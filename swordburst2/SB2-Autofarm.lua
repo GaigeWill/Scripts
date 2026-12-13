@@ -1,8 +1,8 @@
--- MajesticModz'z SB2 Hub - v29 (Linoria UI)
+-- MajesticModz'z SB2 Hub - v30 (Linoria UI)
 -- Repo: https://github.com/GaigeWill/Scripts
 -- UI: LinoriaLib by violin-suzutsuki/mstudio45 (https://github.com/mstudio45/LinoriaLib)
 
-print("[MajesticModz SB2 Hub] v29 (Linoria UI) starting...")
+print("[MajesticModz SB2 Hub] v30 (Linoria UI) starting...")
 
 local Players = game:GetService("Players")
 local UserInput = game:GetService("UserInputService")
@@ -36,6 +36,7 @@ local T = {
     TargetOnly = "",
     HoverFarm = false,
     AutoTravel = true,   -- hover farm warps to the target's known position when none is loaded nearby
+    BossCycle = false,   -- boss > living minis > regular mobs rotation
     HoverHeight = 9,
     WalkSpeed = 16,
     JumpPower = 50,
@@ -53,6 +54,8 @@ local dropLogUI = nil   -- redraw fn, set when Drop Log tab builds
 local recentHits = {}   -- hits/sec meter
 local statusText = "idle"
 local TELE = { fired = false } -- set when the game itself calls TeleportService
+local bossCycleCat = {} -- name -> "Regular"/"Mini"/"Boss" (wiki map, set by refreshMobData)
+local bossCycleTarget = nil -- current boss-cycle focus {model, hrp, cat, prio}
 
 ----------------------------------------------------------------
 -- FLOOR DATA (persisted)
@@ -370,6 +373,35 @@ local function pickTarget(hrp)
     return nil
 end
 
+-- BOSS CYCLE: priority picker - the selected boss (if alive) beats any boss,
+-- bosses beat living minis, minis beat regulars, regulars fill the gaps.
+-- Chests always count as regulars so they don't hijack the mini tier.
+local function pickCycleMob(hrp)
+    local best = nil
+    local selected = T.TargetOnly
+    for _, m in ipairs(listMobs()) do
+        if isMob(m) then
+            local mhrp = m:FindFirstChild("HumanoidRootPart")
+            if mhrp then
+                local cat = bossCycleCat[m.Name]
+                if not cat then
+                    local entity = m:FindFirstChild("Entity")
+                    local diff = entity and entity:FindFirstChild("Difficulty")
+                    cat = (diff and diff.Value ~= "") and "Regular" or "Mini"
+                end
+                if m.Name:lower():find("chest", 1, true) then cat = "Regular" end
+                local prio = (cat == "Boss" and 3) or (cat == "Mini" and 2) or 1
+                if selected ~= "" and m.Name == selected and cat == "Boss" then prio = 4 end
+                local dist = (mhrp.Position - hrp.Position).Magnitude
+                if not best or prio > best.prio or (prio == best.prio and dist < best.dist) then
+                    best = { model = m, hrp = mhrp, cat = cat, prio = prio, dist = dist }
+                end
+            end
+        end
+    end
+    return best
+end
+
 -- ask the server to stream instances around a position (helps when
 -- teleporting to cached mob/portal spots from spawn)
 local function streamAround(pos)
@@ -603,7 +635,7 @@ installRemoteHook = function()
     end)
 end
 pcall(installRemoteHook)
-print("[v29] remote hook ok")
+print("[v30] remote hook ok")
 
 ----------------------------------------------------------------
 -- AUTO DISMANTLER (remote format from public SB2 scripts:
@@ -778,6 +810,14 @@ auraGroup:AddToggle("ComboCycle", {
     Default = true,
     Callback = function(v) T.ComboCycle = v; comboCounter = 0 end,
 })
+
+local bossGroup = Tabs.Main:AddLeftGroupbox("Boss Farm")
+bossGroup:AddToggle("BossCycle", {
+    Text = "Boss Cycle (boss > minis > mobs)",
+    Default = false,
+    Callback = function(v) T.BossCycle = v; bossCycleTarget = nil end,
+})
+bossGroup:AddLabel("Waits for the selected boss to spawn, kills it the moment it appears, then jumps to the next living miniboss, then farms regular mobs while everything is dead. Only teleports to LIVING mobs - no more warping to empty boss spawn spots. Run with Kill Aura on; hovering is built in.", true)
 
 local moveGroup = Tabs.Main:AddLeftGroupbox("Movement")
 moveGroup:AddSlider("WalkSpeed", {
@@ -1477,6 +1517,7 @@ local function refreshMobData()
         for _, n in ipairs(wiki.minis) do wikiCat[n] = "Mini" end
         for _, n in ipairs(wiki.bosses) do wikiCat[n] = "Boss" end
     end
+    bossCycleCat = wikiCat
     local lists = { Regular = {"All Mobs"}, Mini = {"All Mobs"}, Boss = {"All Mobs"} }
     for name, rec in pairs(cache) do
         local cls = wikiCat[name] or classMap[name] or (rec.diff and "Regular" or "Mini")
@@ -1609,23 +1650,69 @@ end)
 -- mob is loaded nearby, until it streams in and hovering takes over)
 local nextAutoTravel = 0
 RunService.Heartbeat:Connect(function()
-    if not (masterOn and T.HoverFarm) then return end
+    if not (masterOn and (T.HoverFarm or T.BossCycle)) then return end
     local ok, err = pcall(function()
         local char, hrp = getChar()
         if not hrp then return end
-        local target = pickTarget(hrp)
+        local target
+        if T.BossCycle and bossCycleTarget and isMob(bossCycleTarget.model) then
+            target = bossCycleTarget
+        else
+            target = pickTarget(hrp)
+        end
         if target then
             hrp.CFrame = CFrame.new(
                 target.hrp.Position + Vector3.new(0, T.HoverHeight, 0),
                 target.hrp.Position)
             hrp.AssemblyLinearVelocity = Vector3.zero
-        elseif T.AutoTravel and T.TargetOnly ~= "" and os.clock() > nextAutoTravel then
+        elseif T.AutoTravel and not T.BossCycle and T.TargetOnly ~= "" and os.clock() > nextAutoTravel then
             nextAutoTravel = os.clock() + 5
             statusText = "traveling to " .. T.TargetOnly .. "..."
             task.spawn(function() pcall(teleportToMob, T.TargetOnly) end)
         end
     end)
     if not ok then statusText = "hover err: " .. tostring(err):sub(1, 60) end
+end)
+
+-- BOSS CYCLE loop: polls live mobs 2.5x/sec, switches to the highest-priority
+-- living target the instant it spawns. Bosses/minis get an instant teleport;
+-- regulars are followed by hover only (no teleport spam between trash mobs).
+task.spawn(function()
+    while not Library.Unloaded do
+        task.wait(0.4)
+        if masterOn and T.BossCycle then
+            local ok, err = pcall(function()
+                local char, hrp = getChar()
+                if not hrp then return end
+                local pick = pickCycleMob(hrp)
+                if not pick then
+                    bossCycleTarget = nil
+                    statusText = "boss cycle: waiting for spawns..."
+                    return
+                end
+                local dead = not bossCycleTarget
+                    or not isMob(bossCycleTarget.model)
+                    or not bossCycleTarget.model.Parent
+                local upgrade = not dead and pick.model ~= bossCycleTarget.model
+                    and pick.prio > bossCycleTarget.prio
+                if dead or upgrade then
+                    bossCycleTarget = pick
+                    if pick.cat ~= "Regular" then
+                        streamAround(pick.hrp.Position)
+                        hrp.CFrame = CFrame.new(
+                            pick.hrp.Position + Vector3.new(0, T.HoverHeight, 0),
+                            pick.hrp.Position)
+                        statusText = "boss cycle: killing " .. pick.model.Name .. " (" .. pick.cat .. ")"
+                    else
+                        statusText = "boss cycle: farming mobs until respawn"
+                    end
+                end
+            end)
+            if not ok then statusText = "cycle err: " .. tostring(err):sub(1, 60) end
+        else
+            bossCycleTarget = nil
+        end
+    end
 end)
 
 -- attacks: hits ALL mobs in range, not just the nearest one
@@ -1694,4 +1781,4 @@ task.spawn(function()
     end
 end)
 
-print("[MajesticModz SB2 Hub] v29 (Linoria UI) loaded OK - dropdowns close on select, auto travel to target.")
+print("[MajesticModz SB2 Hub] v30 (Linoria UI) loaded OK - boss cycle rotation.")
