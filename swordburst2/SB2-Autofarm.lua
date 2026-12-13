@@ -1,8 +1,8 @@
--- MajesticModz'z SB2 Hub - v42 (Linoria UI)
+-- MajesticModz'z SB2 Hub - v43 (Linoria UI)
 -- Repo: https://github.com/GaigeWill/Scripts
 -- UI: LinoriaLib by violin-suzutsuki/mstudio45 (https://github.com/mstudio45/LinoriaLib)
 
-print("[MajesticModz SB2 Hub] v42 (Linoria UI) starting...")
+print("[MajesticModz SB2 Hub] v43 (Linoria UI) starting...")
 
 local Players = game:GetService("Players")
 local UserInput = game:GetService("UserInputService")
@@ -645,7 +645,7 @@ installRemoteHook = function()
     end)
 end
 pcall(installRemoteHook)
-print("[v42] remote hook ok")
+print("[v43] remote hook ok")
 
 ----------------------------------------------------------------
 -- AUTO DISMANTLER (remote format from public SB2 scripts:
@@ -1757,6 +1757,136 @@ labGroup:AddButton({
 })
 labGroup:AddLabel("Each button fires concurrent Equipment invokes on one item to probe server-side race conditions. Test with cheap items; if a result doubles your vel/crystals, we found a dupe vector.", true)
 
+-- TRADE LAB
+-- captured surface: Function:InvokeServer("Trade","Request",{player}) and
+-- Event:FireServer("Trade", op, args) with op in RequestAccept/RequestDecline/
+-- TradeCancel/TradeConfirm/TradeAccept/TradeAddItem/TradeRemoveItem/
+-- TradeChangeCurrency. The client clamps currency to your vel + 10% fee -
+-- the server receives the raw number.
+local tradeGroup = Tabs.Upgrader:AddRightGroupbox("Trade Lab")
+local tradePartnerDD = nil
+local function tradePartner()
+    local name = tradePartnerDD and tradePartnerDD.Value
+    if not name or name == "" then return nil end
+    return Players:FindFirstChild(name)
+end
+local function refreshTradePartners()
+    local names = {}
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= LocalPlayer then table.insert(names, p.Name) end
+    end
+    table.sort(names)
+    if tradePartnerDD then pcall(function() tradePartnerDD:SetValues(names) end) end
+    return names
+end
+tradePartnerDD = tradeGroup:AddDropdown("TradePartnerDD", {
+    Text = "Trade partner",
+    Values = {}, Searchable = true, MaxVisibleDropdownItems = 10,
+    Callback = function(v) end,
+})
+tradeGroup:AddButton({ Text = "Refresh partners", Func = refreshTradePartners })
+tradeGroup:AddButton({
+    Text = "Request trade",
+    Func = function()
+        local p = tradePartner()
+        if not p then Library:Notify("Pick a partner first") return end
+        local fn = ReplicatedStorage:FindFirstChild("Function")
+        if not fn then return end
+        task.spawn(function()
+            local ok, res = pcall(function() return fn:InvokeServer("Trade", "Request", {p}) end)
+            print("[Trade] request " .. p.Name .. " -> ok=" .. tostring(ok) .. " res=" .. tostring(res))
+        end)
+    end,
+})
+tradeGroup:AddButton({
+    Text = "Add lab item to trade",
+    Func = function()
+        local it = labItem()
+        if not it then Library:Notify("Pick a lab item first") return end
+        local ev = ReplicatedStorage:FindFirstChild("Event")
+        if ev then
+            ev:FireServer("Trade", "TradeAddItem", {it})
+            print("[Trade] added " .. it.Name .. " to trade")
+        end
+    end,
+})
+tradeGroup:AddButton({
+    Text = "Remove lab item from trade",
+    Func = function()
+        local it = labItem()
+        if not it then Library:Notify("Pick a lab item first") return end
+        local ev = ReplicatedStorage:FindFirstChild("Event")
+        if ev then
+            ev:FireServer("Trade", "TradeRemoveItem", {it})
+            print("[Trade] removed " .. it.Name .. " from trade")
+        end
+    end,
+})
+local tradeCurrencyValue = 0
+tradeGroup:AddInput("TradeCurrencyInput", {
+    Text = "Offer vel (raw)",
+    Default = "0", Numeric = true, Finished = true, Placeholder = "e.g. 1000000",
+    Callback = function(txt)
+        tradeCurrencyValue = tonumber(tostring(txt)) or 0
+    end,
+})
+tradeGroup:AddButton({
+    Text = "Set trade currency",
+    Func = function()
+        if tradeCurrencyValue == 0 then
+            Library:Notify("Enter a vel amount first")
+            return
+        end
+        local ev = ReplicatedStorage:FindFirstChild("Event")
+        if ev then
+            ev:FireServer("Trade", "TradeChangeCurrency", {math.floor(tradeCurrencyValue)})
+            print("[Trade] currency set to " .. math.floor(tradeCurrencyValue))
+        end
+    end,
+})
+tradeGroup:AddButton({
+    Text = "PROBE: offer -1000000 vel",
+    Func = function()
+        local ev = ReplicatedStorage:FindFirstChild("Event")
+        if ev then
+            ev:FireServer("Trade", "TradeChangeCurrency", {-1000000})
+            print("[Trade] currency probe: -1000000 (partner pays US?)")
+        end
+    end,
+})
+tradeGroup:AddButton({
+    Text = "PROBE: offer 999999999 vel",
+    Func = function()
+        local ev = ReplicatedStorage:FindFirstChild("Event")
+        if ev then
+            ev:FireServer("Trade", "TradeChangeCurrency", {999999999})
+            print("[Trade] currency probe: 999999999 (beyond balance)")
+        end
+    end,
+})
+tradeGroup:AddButton({
+    Text = "Confirm trade",
+    Func = function()
+        local ev = ReplicatedStorage:FindFirstChild("Event")
+        if ev then ev:FireServer("Trade", "TradeConfirm", {}) end
+    end,
+})
+tradeGroup:AddButton({
+    Text = "Accept trade",
+    Func = function()
+        local ev = ReplicatedStorage:FindFirstChild("Event")
+        if ev then ev:FireServer("Trade", "TradeAccept", {}) end
+    end,
+})
+tradeGroup:AddButton({
+    Text = "Cancel trade",
+    Func = function()
+        local ev = ReplicatedStorage:FindFirstChild("Event")
+        if ev then ev:FireServer("Trade", "TradeCancel", {}) end
+    end,
+})
+tradeGroup:AddLabel("Full remote control of trades. The client normally clamps your vel offer to your balance - the PROBE buttons send raw amounts to test whether the server re-checks. Requires a partner player.", true)
+
 task.spawn(function()
     local ev = ReplicatedStorage:WaitForChild("Event", 10)
     if not ev then return end
@@ -2320,4 +2450,4 @@ task.spawn(function()
     end
 end)
 
-print("[MajesticModz SB2 Hub] v42 (Linoria UI) loaded OK - dead experiments culled.")
+print("[MajesticModz SB2 Hub] v43 (Linoria UI) loaded OK - trade lab (from decompiled Cardinal source).")
