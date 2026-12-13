@@ -1,8 +1,8 @@
--- MajesticModz'z SB2 Hub - v22 (Linoria UI)
+-- MajesticModz'z SB2 Hub - v23 (Linoria UI)
 -- Repo: https://github.com/GaigeWill/Scripts
 -- UI: LinoriaLib by violin-suzutsuki/mstudio45 (https://github.com/mstudio45/LinoriaLib)
 
-print("[MajesticModz SB2 Hub] v22 (Linoria UI) starting...")
+print("[MajesticModz SB2 Hub] v23 (Linoria UI) starting...")
 
 local Players = game:GetService("Players")
 local UserInput = game:GetService("UserInputService")
@@ -480,7 +480,7 @@ installRemoteHook = function()
     end)
 end
 pcall(installRemoteHook)
-print("[v22] remote hook ok")
+print("[v23] remote hook ok")
 
 ----------------------------------------------------------------
 -- AUTO DISMANTLER (remote format from public SB2 scripts:
@@ -671,13 +671,18 @@ moveGroup:AddSlider("JumpPower", {
 })
 
 local hotkeyGroup = Tabs.Main:AddLeftGroupbox("Hotkeys")
-hotkeyGroup:AddKeyPicker("MasterKey", {
-    Text = "Pause all",
+hotkeyGroup:AddInput("PauseKey", {
+    Text = "Pause-all key (type it, Enter)",
     Default = "F",
-    Mode = "Toggle",
-    Callback = function()
-        masterOn = not masterOn
-        print("[SB2] master " .. (masterOn and "resumed" or "paused"))
+    Finished = true,
+    Placeholder = "F",
+    Callback = function(txt)
+        local key = tostring(txt):gsub("%s+", "")
+        local kc = Enum.KeyCode[key] or (key ~= "" and Enum.KeyCode[key:upper()] or nil)
+        if kc then
+            T.ToggleKey = kc
+            print("[SB2] pause key -> " .. kc.Name)
+        end
     end,
 })
 
@@ -1004,13 +1009,7 @@ end)
 -- UI SETTINGS TAB
 ----------------------------------------------------------------
 local menuGroup = Tabs.UISettings:AddLeftGroupbox("Menu")
-local menuKey = menuGroup:AddKeyPicker("MenuKeybind", {
-    Text = "Open / close menu",
-    Default = "RightShift",
-    Mode = "Toggle",
-    NoUI = true,
-})
-Library.ToggleKeybind = menuKey
+menuGroup:AddLabel("Open / close the menu with RightShift (built-in keybind).", true)
 
 local debugGroup = Tabs.UISettings:AddLeftGroupbox("Debug")
 debugGroup:AddToggle("RemoteLog", {
@@ -1245,6 +1244,15 @@ LocalPlayer.CharacterAdded:Connect(function(char)
     hum.JumpPower = T.JumpPower
 end)
 
+-- master pause key (rebindable from Main -> Hotkeys)
+UserInput.InputBegan:Connect(function(input, processed)
+    if processed then return end
+    if input.KeyCode == T.ToggleKey then
+        masterOn = not masterOn
+        print("[SB2] master " .. (masterOn and "resumed" or "paused"))
+    end
+end)
+
 -- hover
 RunService.Heartbeat:Connect(function()
     if not (masterOn and T.HoverFarm) then return end
@@ -1328,4 +1336,4 @@ task.spawn(function()
     end
 end)
 
-print("[MajesticModz SB2 Hub] v22 (Linoria UI) loaded OK - resizable window, DPI fix, flowing RGB, layout force.")
+print("[MajesticModz SB2 Hub] v23 (Linoria UI) loaded OK - keypicker fix, all tabs build.")
