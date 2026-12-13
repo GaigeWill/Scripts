@@ -1,7 +1,7 @@
 -- MajesticModz'z SB2 Hub - v11
 -- Repo: https://github.com/GaigeWill/Scripts
 
-print("[MajesticModz SB2 Hub] v13 starting...")
+print("[MajesticModz SB2 Hub] v14 starting...")
 local Players = game:GetService("Players")
 local UserInput = game:GetService("UserInputService")
 local TweenService = game:GetService("TweenService")
@@ -36,6 +36,7 @@ local lastCombatPayload
 local rgbKnobs = {}
 local dropLog = {}     -- {time, name, rarity}
 local dropLogUI = nil  -- set when Drop Log tab builds; function to redraw
+local recentHits = {}  -- timestamps of our registered hits (hits/sec meter)
 
 ----------------------------------------------------------------
 -- MOB LOGIC
@@ -666,6 +667,14 @@ installRemoteHook = function()
         if ev then
             ev.OnClientEvent:Connect(function(...)
                 local args = table.pack(...)
+                -- hits/sec meter: count Combat Hit events where WE are the attacker
+                if typeof(args[1]) == "string" and args[1] == "Graphics" and typeof(args[2]) == "table" then
+                    local hit = args[2]
+                    if hit[1] == "Combat Hit" and typeof(hit[2]) == "table"
+                        and hit[2].EntityA == LocalPlayer.Character then
+                        recentHits[#recentHits + 1] = os.clock()
+                    end
+                end
                 for i = 1, args.n do
                     local a = args[i]
                     if typeof(a) == "table" then
@@ -685,7 +694,7 @@ installRemoteHook = function()
     end)
 end
 pcall(installRemoteHook)
-print("[v13] remote hook ok")
+print("[v14] remote hook ok")
 
 -- status readout
 local Status = Instance.new("TextLabel")
@@ -808,8 +817,9 @@ do
 end
 refreshMobList()
 
--- bosses / mini bosses: go directly to them
-local bossSec = newSection(main, "Bosses & Mini Bosses (teleport to)")
+-- TELEPORT TAB: bosses + map portals
+local tpTab = newTab("Teleport")
+local bossSec = newSection(tpTab, "Bosses & Mini Bosses (teleport to)")
 local bossButtons = {}
 local function refreshBossList()
     for _, b in ipairs(bossButtons) do b:Destroy() end
@@ -857,7 +867,7 @@ local function refreshBossList()
     if found == 0 then
         local none = Instance.new("TextLabel")
         none.BackgroundTransparency = 1
-        none.Text = "  no bosses on this floor"
+        none.Text = "  no bosses detected (enable Remote Logger + Refresh to debug)"
         none.TextXAlignment = Enum.TextXAlignment.Left
         none.TextColor3 = DIMTEXT
         none.Font = Enum.Font.Gotham
@@ -867,6 +877,69 @@ local function refreshBossList()
     end
 end
 refreshBossList()
+
+-- map portals: the game's TeleportSystem models (touch parts around the map)
+local portalSec = newSection(tpTab, "Portals on this floor")
+local portalButtons = {}
+local function refreshPortalList()
+    for _, b in ipairs(portalButtons) do b:Destroy() end
+    portalButtons = {}
+    local char, hrp = getChar()
+    local portals = {}
+    for _, d in ipairs(workspace:GetDescendants()) do
+        if d:IsA("Model") and d.Name == "TeleportSystem" then
+            local targetPart
+            for _, c in ipairs(d:GetChildren()) do
+                if c:IsA("BasePart") then
+                    -- prefer the part with the TeleportSound (the actual pad)
+                    if c:FindFirstChild("TeleportSound") then targetPart = c break end
+                    targetPart = targetPart or c
+                end
+            end
+            if targetPart then
+                local label = d.Parent and d.Parent.Name or "?"
+                table.insert(portals, {part = targetPart, label = label,
+                    dist = hrp and (targetPart.Position - hrp.Position).Magnitude or 0})
+            end
+        end
+    end
+    table.sort(portals, function(a, b) return a.dist < b.dist end)
+    if #portals == 0 then
+        local none = Instance.new("TextLabel")
+        none.BackgroundTransparency = 1
+        none.Text = "  no portals found on this floor"
+        none.TextXAlignment = Enum.TextXAlignment.Left
+        none.TextColor3 = DIMTEXT
+        none.Font = Enum.Font.Gotham
+        none.TextSize = 12
+        portalSec(none, 20)
+        table.insert(portalButtons, none)
+        return
+    end
+    for i, p in ipairs(portals) do
+        if i > 20 then break end
+        local btn = Instance.new("TextButton")
+        btn.BackgroundColor3 = ITEM
+        btn.BorderSizePixel = 0
+        btn.Text = string.format("  Go to portal near %s (%d studs)", p.label, p.dist)
+        btn.TextXAlignment = Enum.TextXAlignment.Left
+        btn.TextColor3 = TEXT
+        btn.Font = Enum.Font.Gotham
+        btn.TextSize = 12
+        btn.TextTruncate = Enum.TextTruncate.AtEnd
+        portalSec(btn, 28)
+        Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 4)
+        btn.MouseButton1Click:Connect(function()
+            local c2, h2 = getChar()
+            if h2 and p.part.Parent then
+                h2.CFrame = CFrame.new(p.part.Position + Vector3.new(0, 5, 0))
+                Status.Text = "teleported to portal near " .. p.label
+            end
+        end)
+        table.insert(portalButtons, btn)
+    end
+end
+refreshPortalList()
 
 local moveSec = newSection(main, "Movement")
 addSlider(moveSec, "Walk Speed", 16, 24, 16, function(v) T.WalkSpeed = v
@@ -1005,6 +1078,7 @@ task.spawn(function()
         if Screen.Parent then
             pcall(refreshMobList)
             pcall(refreshBossList)
+            pcall(refreshPortalList)
         end
     end
 end)
@@ -1040,8 +1114,11 @@ task.spawn(function()
                             end
                         end
                         if hitCount > 0 then
-                            Status.Text = string.format("attacking %d mob(s) [remote:%s x%d]",
-                                hitCount, lastCombatPayload and "armed" or "arming...", T.HitsPerSwing)
+                            -- trim hits older than 5s for the hits/sec meter
+                            local now = os.clock()
+                            while #recentHits > 0 and now - recentHits[1] > 5 do table.remove(recentHits, 1) end
+                            Status.Text = string.format("attacking %d mob(s) x%d | %.1f hits/sec registered",
+                                hitCount, T.HitsPerSwing, #recentHits / 5)
                         else
                             local t = mobs[1]
                             Status.Text = t and string.format("nearest %s at %.0fst (out of range)",
@@ -1066,4 +1143,4 @@ task.spawn(function()
     end
 end)
 
-print("[MajesticModz SB2 Hub] v13 loaded OK - combo cycle, broad boss scan, drop parse v2.")
+print("[MajesticModz SB2 Hub] v14 loaded OK - combo cycle, broad boss scan, drop parse v2.")
