@@ -12,3 +12,4 @@ Linoria-style hub: kill aura, hover farm (floats above mobs out of their reach),
 - Run it in-game with the loadstring above (executor) or execute `SB2-Autofarm.lua` from Volt's scripts folder.
 - Master toggle: **F** (rebindable in Settings).
 - Status text at top of screen shows what the farm is doing.
+| [ModzAR2 (Apocalypse Rising 2)](apocalypserising2/ModzAR2.luau) | loadstring(game:HttpGet("https://raw.githubusercontent.com/GaigeWill/Scripts/main/apocalypserising2/ModzAR2.luau"))() | Rebranded Citadelle with anticheat-friendly names |
