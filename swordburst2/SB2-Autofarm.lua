@@ -1,8 +1,8 @@
--- MajesticModz'z SB2 Hub - v44 (Linoria UI)
+-- MajesticModz'z SB2 Hub - v45 (Linoria UI)
 -- Repo: https://github.com/GaigeWill/Scripts
 -- UI: LinoriaLib by violin-suzutsuki/mstudio45 (https://github.com/mstudio45/LinoriaLib)
 
-print("[MajesticModz SB2 Hub] v44 (Linoria UI) starting...")
+print("[MajesticModz SB2 Hub] v45 (Linoria UI) starting...")
 
 local Players = game:GetService("Players")
 local UserInput = game:GetService("UserInputService")
@@ -646,7 +646,7 @@ installRemoteHook = function()
     end)
 end
 pcall(installRemoteHook)
-print("[v44] remote hook ok")
+print("[v45] remote hook ok")
 
 ----------------------------------------------------------------
 -- AUTO DISMANTLER (remote format from public SB2 scripts:
@@ -767,6 +767,7 @@ local Tabs = {
     Main = Window:AddTab("Main"),
     Teleport = Window:AddTab("Teleport"),
     Event = Window:AddTab("Event"),
+    Between = Window:AddTab("The Between"),
     Upgrader = Window:AddTab("Upgrader"),
     Drops = Window:AddTab("Drop Log"),
     UISettings = Window:AddTab("UI Settings"),
@@ -1518,6 +1519,49 @@ task.spawn(function()
         end
     end
 end)
+
+----------------------------------------------------------------
+-- THE BETWEEN TAB (Wave Defense - wiki research Dec 2026)
+-- 100 waves/run. Lives: Normal 3, Hard 2, Elite 1 (Elite needs a key from
+-- daily quests, 2/day). Bosses at waves 25/50/75/100, 80-250M HP. Built for
+-- parties of 4-8 at Lv 80+ - we run it solo via Kill Aura + Boss Cycle +
+-- high hover (most boss attacks are ground-based and miss a floating target).
+----------------------------------------------------------------
+local betweenGroup = Tabs.Between:AddLeftGroupbox("Solo Mode")
+betweenGroup:AddToggle("BetweenSolo", {
+    Text = "The Between Solo Mode",
+    Default = false,
+    Callback = function(v)
+        T.BetweenSolo = v
+        pcall(function() Library.Toggles.KillAura:SetValue(v) end)
+        pcall(function() Library.Toggles.BossCycle:SetValue(v) end)
+        if v then
+            T.HoverHeight = 20
+            T.AutoTravel = true
+        end
+        statusText = v and "between: solo mode armed" or "between: solo mode off"
+        print("[Between] solo mode " .. (v and "ON - kill aura + boss cycle + hover 20" or "off"))
+    end,
+})
+betweenGroup:AddLabel("Enables Kill Aura + Boss Cycle together and sets hover to max. Boss Cycle hunts the highest-value living target each wave automatically - bosses, then named mobs, then trash.", true)
+betweenGroup:AddButton({
+    Text = "Go to Helmfirth (entry)",
+    Func = function()
+        travelToFloor(566212942)
+    end,
+})
+betweenGroup:AddLabel("Enter from the Wave Defense Forge in Helmfirth. Elite runs need an Elite Waves Key (daily quests give 2 per day). The hub's Floor Travel learns The Between's place ID automatically the first time you enter.", true)
+
+local bwGroup = Tabs.Between:AddLeftGroupbox("Boss Cheat Sheet")
+bwGroup:AddLabel("Wave 25 - Vaelith, the Riftborn: homing rift orbs. Hover high and keep moving.", true)
+bwGroup:AddLabel("Wave 50 - Aegor, Warden of the Deep (80-96M HP): ground slam + floor spikes. Hover 20 dodges both.", true)
+bwGroup:AddLabel("Wave 75 - Nythrane, the Hollow Flame: fire orbs up to 50 studs, 2s fuse. Stay off the floor.", true)
+bwGroup:AddLabel("Wave 100 - Rubricatus, Sentinel of Order (190-250M HP): Nuke covers the WHOLE floor - stand behind a pillar, between you and him. Sidestep his 100-stud combo finisher. Late-fight lasers/spikes/stones all hit hard; hover and keep pillars between you.", true)
+
+local bswGroup = Tabs.Between:AddRightGroupbox("Special Waves Cheat Sheet")
+bswGroup:AddLabel("Special waves roll: Lava 20%, Horde 19%, Blackout 17%, Meme 14%, Wisp 11%, Tempest 8%, Rift 6%, Bob 5%. A banner names the wave - read it and reposition. Hovering above the arena dodges most floor effects (lava, spikes, lightning strikes). Horde just means kill faster. Clearing one pays bonus Floor Remnants (338/750/1688 by difficulty).", true)
+bswGroup:AddLabel("Lives are shared: Normal 3, Hard 2, Elite 1. Dying twice solo on Normal ends the run - the anti-AFK keeps the session alive between waves.", true)
+bswGroup:AddLabel("Rewards: Floor Remnants (~8.5k Normal run), Catalyst Runes, shards, and boss weapon drops (Tribute-tier from wave 75/100 bosses). Spend remnants at the Wave Defense Forge / Remnants Merchant.", true)
 
 ----------------------------------------------------------------
 -- UPGRADER TAB
@@ -2467,4 +2511,4 @@ task.spawn(function()
     end
 end)
 
-print("[MajesticModz SB2 Hub] v44 (Linoria UI) loaded OK - anti-afk.")
+print("[MajesticModz SB2 Hub] v45 (Linoria UI) loaded OK - The Between solo kit.")
