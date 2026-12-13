@@ -1,8 +1,8 @@
--- MajesticModz'z SB2 Hub - v40 (Linoria UI)
+-- MajesticModz'z SB2 Hub - v41 (Linoria UI)
 -- Repo: https://github.com/GaigeWill/Scripts
 -- UI: LinoriaLib by violin-suzutsuki/mstudio45 (https://github.com/mstudio45/LinoriaLib)
 
-print("[MajesticModz SB2 Hub] v40 (Linoria UI) starting...")
+print("[MajesticModz SB2 Hub] v41 (Linoria UI) starting...")
 
 local Players = game:GetService("Players")
 local UserInput = game:GetService("UserInputService")
@@ -645,7 +645,7 @@ installRemoteHook = function()
     end)
 end
 pcall(installRemoteHook)
-print("[v40] remote hook ok")
+print("[v41] remote hook ok")
 
 ----------------------------------------------------------------
 -- AUTO DISMANTLER (remote format from public SB2 scripts:
@@ -1846,6 +1846,95 @@ labGroup:AddButton({
     end,
 })
 labGroup:AddLabel("Each button fires concurrent Equipment invokes on one item to probe server-side race conditions. Test with cheap items; if a result doubles your vel/crystals, we found a dupe vector.", true)
+
+-- SKIN/AURA DUPE LAB
+-- captured ops: ApplySkin {aura, weapon} consumes the aura onto the weapon;
+-- RemoveSkin {weapon} returns it to the inventory ("ItemObtained" chat event).
+-- Same cycle exists for body auras (Wear / RemoveVanityAccessory /
+-- ApplyVanityAccessory). Racing the apply/remove pair is the dupe probe.
+local skinGroup = Tabs.Upgrader:AddRightGroupbox("Skin / Aura Dupe Lab")
+local skinAuraDD, skinWeaponDD = nil, nil
+local function skinRefresh()
+    local names = {}
+    local inv = getInventory()
+    if inv then
+        for _, it in ipairs(inv:GetChildren()) do
+            if not table.find(names, it.Name) then table.insert(names, it.Name) end
+        end
+    end
+    table.sort(names)
+    if skinAuraDD then pcall(function() skinAuraDD:SetValues(names) end) end
+    if skinWeaponDD then pcall(function() skinWeaponDD:SetValues(names) end) end
+    return names
+end
+local function skinItem(dd)
+    local name = dd and dd.Value
+    if not name or name == "" then return nil end
+    local inv = getInventory()
+    if not inv then return nil end
+    for _, it in ipairs(inv:GetChildren()) do
+        if it.Name == name then return it end
+    end
+    return nil
+end
+skinAuraDD = skinGroup:AddDropdown("SkinAuraDD", {
+    Text = "Aura / skin item",
+    Values = {}, Searchable = true, MaxVisibleDropdownItems = 12,
+    Callback = function(v) end,
+})
+skinWeaponDD = skinGroup:AddDropdown("SkinWeaponDD", {
+    Text = "Weapon (to skin)",
+    Values = {}, Searchable = true, MaxVisibleDropdownItems = 12,
+    Callback = function(v) end,
+})
+skinGroup:AddButton({ Text = "Refresh skin lab items", Func = skinRefresh })
+skinGroup:AddButton({
+    Text = "Race: ApplySkin + RemoveSkin",
+    Func = function()
+        local aura = skinItem(skinAuraDD)
+        local weapon = skinItem(skinWeaponDD)
+        if not aura or not weapon then Library:Notify("Pick an aura and a weapon") return end
+        print("[Lab] ApplySkin+RemoveSkin race: " .. aura.Name .. " on " .. weapon.Name)
+        task.spawn(function()
+            local ok, res = fireEquipment({"ApplySkin", aura, weapon})
+            print("[Lab] race ApplySkin -> ok=" .. tostring(ok) .. " res=" .. tostring(res))
+        end)
+        task.spawn(function()
+            local ok, res = fireEquipment({"RemoveSkin", weapon})
+            print("[Lab] race RemoveSkin -> ok=" .. tostring(ok) .. " res=" .. tostring(res))
+        end)
+    end,
+})
+skinGroup:AddButton({
+    Text = "Race: RemoveSkin x2 (skin applied first!)",
+    Func = function()
+        local weapon = skinItem(skinWeaponDD)
+        if not weapon then Library:Notify("Pick a weapon first") return end
+        print("[Lab] RemoveSkin x2 race on " .. weapon.Name)
+        for i = 1, 2 do
+            task.spawn(function()
+                local ok, res = fireEquipment({"RemoveSkin", weapon})
+                print("[Lab] race RemoveSkin #" .. i .. " -> ok=" .. tostring(ok) .. " res=" .. tostring(res))
+            end)
+        end
+    end,
+})
+skinGroup:AddButton({
+    Text = "Race: ApplySkin x2 (same aura+weapon)",
+    Func = function()
+        local aura = skinItem(skinAuraDD)
+        local weapon = skinItem(skinWeaponDD)
+        if not aura or not weapon then Library:Notify("Pick an aura and a weapon") return end
+        print("[Lab] ApplySkin x2 race: " .. aura.Name .. " on " .. weapon.Name)
+        for i = 1, 2 do
+            task.spawn(function()
+                local ok, res = fireEquipment({"ApplySkin", aura, weapon})
+                print("[Lab] race ApplySkin #" .. i .. " -> ok=" .. tostring(ok) .. " res=" .. tostring(res))
+            end)
+        end
+    end,
+})
+skinGroup:AddLabel("Flow: apply a skin to a weapon normally first, then race RemoveSkin x2 - if the server returns the aura twice, ItemObtained fires twice. Check your inventory count of the aura after each race.", true)
 task.spawn(function()
     local ev = ReplicatedStorage:WaitForChild("Event", 10)
     if not ev then return end
@@ -2409,4 +2498,4 @@ task.spawn(function()
     end
 end)
 
-print("[MajesticModz SB2 Hub] v40 (Linoria UI) loaded OK - UseItem count probes + profile dump.")
+print("[MajesticModz SB2 Hub] v41 (Linoria UI) loaded OK - skin/aura dupe lab.")
