@@ -1,8 +1,8 @@
--- MajesticModz'z SB2 Hub - v30 (Linoria UI)
+-- MajesticModz'z SB2 Hub - v31 (Linoria UI)
 -- Repo: https://github.com/GaigeWill/Scripts
 -- UI: LinoriaLib by violin-suzutsuki/mstudio45 (https://github.com/mstudio45/LinoriaLib)
 
-print("[MajesticModz SB2 Hub] v30 (Linoria UI) starting...")
+print("[MajesticModz SB2 Hub] v31 (Linoria UI) starting...")
 
 local Players = game:GetService("Players")
 local UserInput = game:GetService("UserInputService")
@@ -29,15 +29,15 @@ print("[MajesticModz SB2 Hub] Linoria loaded (ThemeManager: " .. tostring(okTM) 
 ----------------------------------------------------------------
 local T = {
     KillAura = false,
-    AttackRange = 14,
-    AttackRate = 0.06,
-    HitsPerSwing = 4,
+    AttackRange = 30,
+    AttackRate = 0.03,
+    HitsPerSwing = 10,
     ComboCycle = true,
     TargetOnly = "",
     HoverFarm = false,
     AutoTravel = true,   -- hover farm warps to the target's known position when none is loaded nearby
     BossCycle = false,   -- boss > living minis > regular mobs rotation
-    HoverHeight = 9,
+    HoverHeight = 17,
     WalkSpeed = 16,
     JumpPower = 50,
     ToggleKey = Enum.KeyCode.F,
@@ -635,7 +635,7 @@ installRemoteHook = function()
     end)
 end
 pcall(installRemoteHook)
-print("[v30] remote hook ok")
+print("[v31] remote hook ok")
 
 ----------------------------------------------------------------
 -- AUTO DISMANTLER (remote format from public SB2 scripts:
@@ -787,22 +787,22 @@ auraGroup:AddToggle("AutoTravel", {
 })
 auraGroup:AddSlider("HoverHeight", {
     Text = "Hover Height",
-    Default = 9, Min = 5, Max = 20, Rounding = 0, Suffix = " studs",
+    Default = 17, Min = 5, Max = 20, Rounding = 0, Suffix = " studs",
     Callback = function(v) T.HoverHeight = v end,
 })
 auraGroup:AddSlider("AttackRange", {
     Text = "Attack Range",
-    Default = 14, Min = 5, Max = 30, Rounding = 0, Suffix = " studs",
+    Default = 30, Min = 5, Max = 30, Rounding = 0, Suffix = " studs",
     Callback = function(v) T.AttackRange = v end,
 })
 auraGroup:AddSlider("AttackRate", {
     Text = "Attack Rate",
-    Default = 0.06, Min = 0.03, Max = 0.5, Rounding = 2, Suffix = "s",
+    Default = 0.03, Min = 0.03, Max = 0.5, Rounding = 2, Suffix = "s",
     Callback = function(v) T.AttackRate = v end,
 })
 auraGroup:AddSlider("HitsPerSwing", {
     Text = "Hits Per Swing",
-    Default = 4, Min = 1, Max = 10, Rounding = 0,
+    Default = 10, Min = 1, Max = 10, Rounding = 0,
     Callback = function(v) T.HitsPerSwing = v end,
 })
 auraGroup:AddToggle("ComboCycle", {
@@ -1781,4 +1781,4 @@ task.spawn(function()
     end
 end)
 
-print("[MajesticModz SB2 Hub] v30 (Linoria UI) loaded OK - boss cycle rotation.")
+print("[MajesticModz SB2 Hub] v31 (Linoria UI) loaded OK - tuned combat defaults.")
