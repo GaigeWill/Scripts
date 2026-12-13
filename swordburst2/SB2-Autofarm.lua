@@ -1,7 +1,7 @@
 -- MajesticModz'z SB2 Hub - v11
 -- Repo: https://github.com/GaigeWill/Scripts
 
-print("[MajesticModz SB2 Hub] v14 starting...")
+print("[MajesticModz SB2 Hub] v15 starting...")
 local Players = game:GetService("Players")
 local UserInput = game:GetService("UserInputService")
 local TweenService = game:GetService("TweenService")
@@ -37,6 +37,36 @@ local rgbKnobs = {}
 local dropLog = {}     -- {time, name, rarity}
 local dropLogUI = nil  -- set when Drop Log tab builds; function to redraw
 local recentHits = {}  -- timestamps of our registered hits (hits/sec meter)
+
+-- floor place IDs discovered from your portal travels (persisted in workspace)
+local knownFloors = {}
+local floorUI = nil
+local function loadFloors()
+    pcall(function()
+        if isfile("SB2Floors.txt") then
+            for id in readfile("SB2Floors.txt"):gmatch("%d+") do
+                knownFloors[tonumber(id)] = true
+            end
+        end
+    end)
+end
+local function saveFloors()
+    pcall(function()
+        local ids = {}
+        for id in pairs(knownFloors) do ids[#ids+1] = tostring(id) end
+        writefile("SB2Floors.txt", table.concat(ids, "\n"))
+    end)
+end
+local function recordFloor(id)
+    if type(id) == "number" and not knownFloors[id] then
+        knownFloors[id] = true
+        saveFloors()
+        if floorUI then floorUI() end
+        print("[SB2] floor place ID discovered: " .. id)
+    end
+end
+loadFloors()
+recordFloor(game.PlaceId) -- the floor we're standing on counts as known
 
 ----------------------------------------------------------------
 -- MOB LOGIC
@@ -633,6 +663,12 @@ installRemoteHook = function()
             end
             if m == "FireServer" or m == "InvokeServer" then
                 local args = table.pack(...)
+                -- auto-record floor IDs whenever the game teleports you between floors
+                if m == "InvokeServer" and self.Name == "Function"
+                    and typeof(args[1]) == "string" and args[1] == "Teleport"
+                    and type(args[2]) == "number" then
+                    recordFloor(args[2])
+                end
                 if not (typeof(args[1]) == "string" and args[1] == "SpawnableTriggers") then
                     if self.Name == "Event" and args[1] == "Combat"
                         and typeof(args[2]) == "table" and typeof(args[3]) == "table" then
@@ -694,7 +730,7 @@ installRemoteHook = function()
     end)
 end
 pcall(installRemoteHook)
-print("[v14] remote hook ok")
+print("[v15] remote hook ok")
 
 -- status readout
 local Status = Instance.new("TextLabel")
@@ -824,50 +860,53 @@ local bossButtons = {}
 local function refreshBossList()
     for _, b in ipairs(bossButtons) do b:Destroy() end
     bossButtons = {}
-    local info, order = collectMobInfo()
+    -- bosses carry no tag (verified: "Mortis the Flaming Sear difficulty=nil"),
+    -- so rank ALL mobs by health: bosses dominate the top of the list
+    local entries = {}
+    for _, m in ipairs(listMobs()) do
+        if isMob(m) and m:FindFirstChild("HumanoidRootPart") then
+            table.insert(entries, {name = m.Name, hp = mobHealth(m)})
+        end
+    end
+    table.sort(entries, function(a, b) return a.hp > b.hp end)
     local found = 0
-    for _, name in ipairs(order) do
-        local rec = info[name]
-        if T.RemoteLog then
-            print("[SB2][mobscan] " .. name .. "  difficulty=" .. tostring(rec.difficulty))
-        end
-        if isBossRecord(rec, name) then
-            found = found + 1
-            local btn = Instance.new("TextButton")
-            btn.BackgroundColor3 = ITEM
-            btn.BorderSizePixel = 0
-            btn.Text = "  Go to  " .. name .. (rec.difficulty and ("  [" .. rec.difficulty .. "]") or "")
-            btn.TextXAlignment = Enum.TextXAlignment.Left
-            btn.TextColor3 = TEXT
-            btn.Font = Enum.Font.Gotham
-            btn.TextSize = 12
-            bossSec(btn, 28)
-            Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 4)
-            btn.MouseButton1Click:Connect(function()
-                -- find a live one and teleport above it
-                for _, m in ipairs(listMobs()) do
-                    if m.Name == name and m:FindFirstChild("HumanoidRootPart") then
-                        local char, hrp = getChar()
-                        if hrp then
-                            hrp.CFrame = CFrame.new(
-                                m.HumanoidRootPart.Position + Vector3.new(0, T.HoverHeight, 0),
-                                m.HumanoidRootPart.Position)
-                            T.TargetOnly = name
-                            currentTarget = nil
-                            refreshMobList()
-                        end
-                        return
+    for i, e in ipairs(entries) do
+        if i > 12 then break end -- top 12 by health
+        found = found + 1
+        local btn = Instance.new("TextButton")
+        btn.BackgroundColor3 = ITEM
+        btn.BorderSizePixel = 0
+        btn.Text = string.format("  Go to  %s  (%s hp)", e.name, tostring(e.hp))
+        btn.TextXAlignment = Enum.TextXAlignment.Left
+        btn.TextColor3 = TEXT
+        btn.Font = Enum.Font.Gotham
+        btn.TextSize = 12
+        btn.TextTruncate = Enum.TextTruncate.AtEnd
+        bossSec(btn, 28)
+        Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 4)
+        btn.MouseButton1Click:Connect(function()
+            for _, m in ipairs(listMobs()) do
+                if m.Name == e.name and m:FindFirstChild("HumanoidRootPart") then
+                    local char, hrp = getChar()
+                    if hrp then
+                        hrp.CFrame = CFrame.new(
+                            m.HumanoidRootPart.Position + Vector3.new(0, T.HoverHeight, 0),
+                            m.HumanoidRootPart.Position)
+                        T.TargetOnly = e.name
+                        currentTarget = nil
+                        refreshMobList()
                     end
+                    return
                 end
-                Status.Text = "no live " .. name .. " found"
-            end)
-            table.insert(bossButtons, btn)
-        end
+            end
+            Status.Text = "no live " .. e.name .. " found"
+        end)
+        table.insert(bossButtons, btn)
     end
     if found == 0 then
         local none = Instance.new("TextLabel")
         none.BackgroundTransparency = 1
-        none.Text = "  no bosses detected (enable Remote Logger + Refresh to debug)"
+        none.Text = "  no mobs on this floor yet"
         none.TextXAlignment = Enum.TextXAlignment.Left
         none.TextColor3 = DIMTEXT
         none.Font = Enum.Font.Gotham
@@ -940,6 +979,104 @@ local function refreshPortalList()
     end
 end
 refreshPortalList()
+
+-- FLOOR TRAVEL: Function:InvokeServer("Teleport", placeId) - verified by capture
+local floorSec = newSection(tpTab, "Floor Travel")
+do
+    local cur = Instance.new("TextLabel")
+    cur.BackgroundTransparency = 1
+    cur.Text = "  current place: " .. game.PlaceId
+    cur.TextXAlignment = Enum.TextXAlignment.Left
+    cur.TextColor3 = DIMTEXT
+    cur.Font = Enum.Font.Gotham
+    cur.TextSize = 12
+    floorSec(cur, 20)
+
+    local spawnBtn = Instance.new("TextButton")
+    spawnBtn.BackgroundColor3 = ITEM
+    spawnBtn.BorderSizePixel = 0
+    spawnBtn.Text = "  Go to Spawn"
+    spawnBtn.TextXAlignment = Enum.TextXAlignment.Left
+    spawnBtn.TextColor3 = TEXT
+    spawnBtn.Font = Enum.Font.Gotham
+    spawnBtn.TextSize = 12
+    floorSec(spawnBtn, 28)
+    Instance.new("UICorner", spawnBtn).CornerRadius = UDim.new(0, 4)
+    spawnBtn.MouseButton1Click:Connect(function()
+        local ev = ReplicatedStorage:FindFirstChild("Event")
+        if ev then ev:FireServer("Checkpoints", {"TeleportToSpawn"}) end
+    end)
+end
+local floorButtons = {}
+floorUI = function()
+    for _, b in ipairs(floorButtons) do b:Destroy() end
+    floorButtons = {}
+    local ids = {}
+    for id in pairs(knownFloors) do ids[#ids+1] = id end
+    table.sort(ids)
+    for _, id in ipairs(ids) do
+        local btn = Instance.new("TextButton")
+        btn.BackgroundColor3 = id == game.PlaceId and ACCENT or ITEM
+        btn.BorderSizePixel = 0
+        btn.Text = "  Go to floor place " .. id .. (id == game.PlaceId and "  (you are here)" or "")
+        btn.TextXAlignment = Enum.TextXAlignment.Left
+        btn.TextColor3 = TEXT
+        btn.Font = Enum.Font.Gotham
+        btn.TextSize = 12
+        floorSec(btn, 26)
+        Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 4)
+        btn.MouseButton1Click:Connect(function()
+            local fn = ReplicatedStorage:FindFirstChild("Function")
+            if fn then
+                print("[SB2] teleporting to floor " .. id)
+                task.spawn(function() pcall(function() fn:InvokeServer("Teleport", id) end) end)
+            end
+        end)
+        table.insert(floorButtons, btn)
+    end
+    -- manual entry for IDs not yet discovered
+    local row = Instance.new("Frame")
+    row.BackgroundColor3 = ITEM
+    row.BorderSizePixel = 0
+    floorSec(row, 54)
+    Instance.new("UICorner", row).CornerRadius = UDim.new(0, 4)
+    local lbl = Instance.new("TextLabel")
+    lbl.BackgroundTransparency = 1
+    lbl.Position = UDim2.fromOffset(10, 0)
+    lbl.Size = UDim2.new(1, -20, 0, 22)
+    lbl.Text = "Go to place ID (press Enter):"
+    lbl.TextXAlignment = Enum.TextXAlignment.Left
+    lbl.TextColor3 = DIMTEXT
+    lbl.Font = Enum.Font.Gotham
+    lbl.TextSize = 12
+    lbl.Parent = row
+    local box = Instance.new("TextBox")
+    box.Position = UDim2.fromOffset(10, 24)
+    box.Size = UDim2.new(1, -20, 0, 22)
+    box.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
+    box.PlaceholderText = "e.g. 2659143505"
+    box.Text = ""
+    box.TextColor3 = TEXT
+    box.Font = Enum.Font.Gotham
+    box.TextSize = 12
+    box.ClearTextOnFocus = false
+    box.Parent = row
+    Instance.new("UICorner", box).CornerRadius = UDim.new(0, 4)
+    box.FocusLost:Connect(function(enter)
+        if enter then
+            local id = tonumber(box.Text)
+            if id then
+                local fn = ReplicatedStorage:FindFirstChild("Function")
+                if fn then
+                    print("[SB2] teleporting to floor " .. id)
+                    task.spawn(function() pcall(function() fn:InvokeServer("Teleport", id) end) end)
+                end
+            end
+            box.Text = ""
+        end
+    end)
+end
+floorUI()
 
 local moveSec = newSection(main, "Movement")
 addSlider(moveSec, "Walk Speed", 16, 24, 16, function(v) T.WalkSpeed = v
@@ -1143,4 +1280,4 @@ task.spawn(function()
     end
 end)
 
-print("[MajesticModz SB2 Hub] v14 loaded OK - combo cycle, broad boss scan, drop parse v2.")
+print("[MajesticModz SB2 Hub] v15 loaded OK - combo cycle, broad boss scan, drop parse v2.")
