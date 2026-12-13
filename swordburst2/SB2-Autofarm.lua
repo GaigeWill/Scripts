@@ -1,8 +1,8 @@
--- MajesticModz'z SB2 Hub - v24 (Linoria UI)
+-- MajesticModz'z SB2 Hub - v25 (Linoria UI)
 -- Repo: https://github.com/GaigeWill/Scripts
 -- UI: LinoriaLib by violin-suzutsuki/mstudio45 (https://github.com/mstudio45/LinoriaLib)
 
-print("[MajesticModz SB2 Hub] v24 (Linoria UI) starting...")
+print("[MajesticModz SB2 Hub] v25 (Linoria UI) starting...")
 
 local Players = game:GetService("Players")
 local UserInput = game:GetService("UserInputService")
@@ -480,7 +480,7 @@ installRemoteHook = function()
     end)
 end
 pcall(installRemoteHook)
-print("[v24] remote hook ok")
+print("[v25] remote hook ok")
 
 ----------------------------------------------------------------
 -- AUTO DISMANTLER (remote format from public SB2 scripts:
@@ -586,8 +586,8 @@ local DEFAULT_ACCENT = Library.AccentColor
 local DEFAULT_ACCENT_DARK = Library.AccentColorDark
 local DEFAULT_FONTCOLOR = Library.FontColor
 
--- 125% scale: bigger text/elements (undo here if it ever feels too chunky)
-pcall(function() Library:SetDPIScale(125) end)
+-- (no DPI scale - it was compensating for the missing right column, which is
+-- fixed now; native 100% keeps dropdown row hitboxes exactly where they look)
 
 local Window = Library:CreateWindow({
     Title = "MajesticModz'z SB2 Hub",
@@ -693,6 +693,7 @@ local syncing = false
 local selectorDDs = {}   -- Main tab dropdowns
 local tpDDs = {}          -- Teleport tab dropdowns
 local lastLists = { Regular = "", Mini = "", Boss = "" }
+local targetLabel = nil   -- created after the dropdowns; live selection readout
 
 local function setTarget(name) -- "" = all mobs
     T.TargetOnly = name
@@ -707,6 +708,11 @@ local function setTarget(name) -- "" = all mobs
         pcall(function() dd:SetValue(v) end)
     end
     syncing = false
+    if targetLabel then
+        pcall(function() targetLabel:SetText("Current target: " .. (name ~= "" and name or "All Mobs")) end)
+    end
+    statusText = "target: " .. (name ~= "" and name or "all mobs")
+    print("[SB2] farm target -> " .. (name ~= "" and name or "all mobs"))
 end
 
 local function selectorCallback(v)
@@ -725,7 +731,8 @@ for _, cat in ipairs({{"Regular", "Regular Mobs"}, {"Mini", "Mini Bosses"}, {"Bo
     })
     table.insert(selectorDDs, dd)
 end
-selGroup:AddLabel("Selection filters Hover Farm's target. Kill Aura always hits everything in range.", true)
+targetLabel = selGroup:AddLabel("Current target: All Mobs")
+selGroup:AddLabel("Selection filters Hover Farm's target. Kill Aura always hits everything in range. Picking a mob here takes effect immediately - watch the readout above.", true)
 
 -- AUTO DISMANTLER
 local dismantleGroup = Tabs.Main:AddRightGroupbox("Auto Dismantler")
@@ -928,6 +935,7 @@ floorUI()
 local dropGroup = Tabs.Drops:AddLeftGroupbox("Drops this session")
 local dropLabels = {}
 local dropLabelDefaultSize = nil
+local dropDirty = false
 local function getDropLabel(i)
     if dropLabels[i] then return dropLabels[i] end
     local l = dropGroup:AddLabel(" ")
@@ -937,7 +945,7 @@ local function getDropLabel(i)
     dropLabels[i] = l
     return l
 end
-dropLogUI = function()
+local function redrawDropLog()
     local total = math.min(#dropLog, 30) + 1
     for i = 1, total do
         local l = getDropLabel(i)
@@ -963,14 +971,39 @@ dropLogUI = function()
         end)
     end
 end
+dropLogUI = function(force)
+    if force then
+        pcall(redrawDropLog)
+    else
+        dropDirty = true
+    end
+end
 dropGroup:AddButton({
     Text = "Clear log",
     Func = function()
         dropLog = {}
-        dropLogUI()
+        dropLogUI(true)
     end,
 })
-dropLogUI()
+redrawDropLog()
+-- redraw at most once a second, only when the log actually changed, and only
+-- while the Drops tab is on screen (constant redraws while farming kept
+-- dragging the menu back onto this tab)
+task.spawn(function()
+    while not Library.Unloaded do
+        task.wait(1)
+        if dropDirty then
+            local visible = true
+            pcall(function()
+                visible = (not Tabs.Drops.Frame) or Tabs.Drops.Frame.Visible == true
+            end)
+            if visible then
+                dropDirty = false
+                pcall(redrawDropLog)
+            end
+        end
+    end
+end)
 
 -- drop scanner: notifications often UPDATE an existing label's .Text instead of
 -- creating a new one, so poll all visible labels for rarity keywords
@@ -982,7 +1015,8 @@ task.spawn(function()
             if pg then
                 local now = os.clock()
                 for _, d in ipairs(pg:GetDescendants()) do
-                    if d:IsA("TextLabel") and type(d.Text) == "string" and #d.Text > 3 then
+                    if d:IsA("TextLabel") and type(d.Text) == "string" and #d.Text > 3
+                        and not (Library.ScreenGui and d:IsDescendantOf(Library.ScreenGui)) then
                         local low = d.Text:lower()
                         for r in pairs(RARITIES) do
                             if low:find(r, 1, true) then
@@ -1253,6 +1287,18 @@ UserInput.InputBegan:Connect(function(input, processed)
     end
 end)
 
+-- menu open/close key: Linoria's built-in uses RIGHT shift / RIGHT ctrl, but
+-- only when the game didn't process the key. Shift-lock and chat swallow it,
+-- so we also handle the processed case ourselves (split so we never double-fire
+-- with the built-in). LEFT shift toggles the menu only when shift-lock didn't.
+UserInput.InputBegan:Connect(function(input, processed)
+    if input.KeyCode == Enum.KeyCode.RightShift and processed then
+        Library:Toggle()
+    elseif input.KeyCode == Enum.KeyCode.LeftShift and not processed then
+        Library:Toggle()
+    end
+end)
+
 -- hover
 RunService.Heartbeat:Connect(function()
     if not (masterOn and T.HoverFarm) then return end
@@ -1336,4 +1382,4 @@ task.spawn(function()
     end
 end)
 
-print("[MajesticModz SB2 Hub] v24 (Linoria UI) loaded OK - button API fix, all tabs build.")
+print("[MajesticModz SB2 Hub] v25 (Linoria UI) loaded OK - menu key, target feedback, drop log redraw fix.")
